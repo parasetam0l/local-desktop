@@ -38,14 +38,22 @@ final class HostStateTests: XCTestCase {
         XCTAssertFalse(json.contains("isLidClosed"))
         XCTAssertFalse(json.contains("hasExternalDisplay"))
         XCTAssertFalse(json.contains("secureInputActive"))
+        XCTAssertFalse(json.contains("localInputNeedsInputMonitoring"))
     }
 
     func testSecureInputActiveIsOptionalAndRoundTrips() throws {
         let legacy = Data(#"{"isLocked":false,"isDisplaySleeping":false}"#.utf8)
-        XCTAssertNil(try XCTUnwrap(RDJSON.decode(HostStateMsg.self, from: legacy)).secureInputActive)
-        let state = HostStateMsg(isLocked: false, isDisplaySleeping: false, blocksLocalInput: true, secureInputActive: true)
+        let legacyDecoded = try XCTUnwrap(RDJSON.decode(HostStateMsg.self, from: legacy))
+        XCTAssertNil(legacyDecoded.secureInputActive)
+        XCTAssertNil(legacyDecoded.localInputNeedsInputMonitoring)
+        let state = HostStateMsg(isLocked: false,
+                                 isDisplaySleeping: false,
+                                 blocksLocalInput: true,
+                                 secureInputActive: true,
+                                 localInputNeedsInputMonitoring: true)
         let decoded = try XCTUnwrap(RDJSON.decode(HostStateMsg.self, from: RDJSON.encode(state)))
         XCTAssertEqual(decoded.secureInputActive, true)
+        XCTAssertEqual(decoded.localInputNeedsInputMonitoring, true)
         XCTAssertNotEqual(decoded, HostStateMsg(isLocked: false, isDisplaySleeping: false, blocksLocalInput: true))
     }
 

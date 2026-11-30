@@ -127,6 +127,7 @@ targets:
       - Host/CrashRecoveryManager.swift
       - Host/VideoEncoder.swift
       - Host/QUICAcceptor.swift
+      - Host/HIDKeyboardBlocker.swift
       - Host/LocalInputBlocker.swift
       - Host/CongestionEstimator.swift
       - Host/DatagramPacer.swift

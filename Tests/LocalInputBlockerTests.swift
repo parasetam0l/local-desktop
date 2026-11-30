@@ -207,4 +207,200 @@ final class LocalInputBlockerTests: XCTestCase {
         testBlocker.evaluateHealth(tapEnabled: { false }, enableTap: { false }, restartTap: { false })
         XCTAssertEqual(box.notifications, 1)
     }
+
+    // MARK: - HID keyboard blocking (Secure Input)
+
+    private final class FakeHIDKeyboardDriver: HIDKeyboardSystemDriver, @unchecked Sendable {
+        private let lock = NSLock()
+        var granted = false
+        var services: [UInt64: [HIDKeyMappingPair]] = [:]
+        var setCalls: [(registryID: UInt64, count: Int)] = []
+
+        func isInputMonitoringGranted() -> Bool {
+            lock.withLock { granted }
+        }
+
+        func keyboardServices() -> [HIDKeyboardServiceInfo] {
+            lock.withLock {
+                services.keys.sorted().map {
+                    HIDKeyboardServiceInfo(registryID: $0, existingMapping: services[$0] ?? [])
+                }
+            }
+        }
+
+        func setUserKeyMapping(_ mappings: [HIDKeyMappingPair], for registryID: UInt64) -> Bool {
+            lock.withLock {
+                guard services[registryID] != nil else { return false }
+                services[registryID] = mappings
+                setCalls.append((registryID, mappings.count))
+                return true
+            }
+        }
+    }
+
+    private func tempBackupURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("hid-backup-\(UUID().uuidString).json")
+    }
+
+    func testHIDKeyboardBlockerBlocksAndRestoresExistingMappings() throws {
+        let driver = FakeHIDKeyboardDriver()
+        driver.granted = true
+        let customMap = [HIDKeyMappingPair(src: 0x700000039, dst: 0x700000029)] // Caps Lock -> Esc
+        driver.services = [100: customMap, 200: []]
+        let backupURL = tempBackupURL()
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+
+        let hid = HIDKeyboardBlocker(driver: driver, backupURL: backupURL)
+        XCTAssertTrue(hid.syncBlocking())
+        XCTAssertTrue(hid.isBlocking)
+        XCTAssertEqual(hid.blockedServiceCount, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertTrue(HIDKeyboardBlocker.isBlockMapping(driver.services[100] ?? []))
+        XCTAssertTrue(HIDKeyboardBlocker.isBlockMapping(driver.services[200] ?? []))
+
+        hid.unblockAll()
+        XCTAssertFalse(hid.isBlocking)
+        XCTAssertEqual(driver.services[100], customMap)
+        XCTAssertEqual(driver.services[200], [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testHIDKeyboardBlockerRequiresInputMonitoringAndUnblocksIfRevoked() {
+        let driver = FakeHIDKeyboardDriver()
+        driver.granted = false
+        driver.services = [100: []]
+        let backupURL = tempBackupURL()
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+
+        let hid = HIDKeyboardBlocker(driver: driver, backupURL: backupURL)
+        XCTAssertFalse(hid.syncBlocking())
+        XCTAssertFalse(hid.isBlocking)
+        XCTAssertTrue(driver.setCalls.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path))
+
+        driver.granted = true
+        XCTAssertTrue(hid.syncBlocking())
+        XCTAssertTrue(hid.isBlocking)
+
+        driver.granted = false
+        XCTAssertFalse(hid.syncBlocking())
+        XCTAssertFalse(hid.isBlocking)
+        XCTAssertEqual(driver.services[100], [])
+    }
+
+    func testHIDKeyboardBlockerCoversHotpluggedKeyboardWithoutRewritingExisting() {
+        let driver = FakeHIDKeyboardDriver()
+        driver.granted = true
+        driver.services = [100: []]
+        let backupURL = tempBackupURL()
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+
+        let hid = HIDKeyboardBlocker(driver: driver, backupURL: backupURL)
+        XCTAssertTrue(hid.syncBlocking())
+        XCTAssertEqual(driver.setCalls.count, 1)
+
+        // Calling sync again with no new keyboard does not re-write service 100.
+        XCTAssertTrue(hid.syncBlocking())
+        XCTAssertEqual(driver.setCalls.count, 1)
+
+        // Plugging in a second keyboard with its own custom map backs it up and blocks it.
+        let custom = [HIDKeyMappingPair(src: 0x7000000E0, dst: 0x7000000E3)]
+        driver.services[300] = custom
+        XCTAssertTrue(hid.syncBlocking())
+        XCTAssertEqual(driver.setCalls.count, 2)
+        XCTAssertEqual(driver.setCalls.last?.registryID, 300)
+        XCTAssertTrue(HIDKeyboardBlocker.isBlockMapping(driver.services[300] ?? []))
+
+        hid.unblockAll()
+        XCTAssertEqual(driver.services[100], [])
+        XCTAssertEqual(driver.services[300], custom)
+    }
+
+    func testHIDKeyboardBlockerCrashRecoveryRestoresBackupAndClearsSentinel() {
+        let driver = FakeHIDKeyboardDriver()
+        driver.granted = true
+        let custom = [HIDKeyMappingPair(src: 0x700000039, dst: 0x7000000E0)]
+        driver.services = [100: custom, 200: []]
+        let backupURL = tempBackupURL()
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+
+        do {
+            let crashedBlocker = HIDKeyboardBlocker(driver: driver, backupURL: backupURL)
+            XCTAssertTrue(crashedBlocker.syncBlocking())
+        }
+        // Also simulate an unrecorded service carrying a leftover block table.
+        driver.services[400] = HIDKeyboardBlocker.blockedMappings
+
+        HIDKeyboardBlocker.restoreFromBackupIfPresent(driver: driver, backupURL: backupURL)
+        XCTAssertEqual(driver.services[100], custom)
+        XCTAssertEqual(driver.services[200], [])
+        XCTAssertEqual(driver.services[400], [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path))
+    }
+
+    func testBlockedMappingsIncludeStandardAndFnKeysAndExcludePower() {
+        let sources = Set(HIDKeyboardBlocker.blockedMappings.map(\.src))
+        let dsts = Set(HIDKeyboardBlocker.blockedMappings.map(\.dst))
+        XCTAssertEqual(dsts, [HIDKeyboardBlocker.disabledKeyDestination])
+
+        // Standard keys, Return, Caps Lock, modifiers, Fn/Globe, Volume Up
+        XCTAssertTrue(sources.contains(0x0007_0000_0004)) // 'A'
+        XCTAssertTrue(sources.contains(0x0007_0000_0028)) // Return
+        XCTAssertTrue(sources.contains(0x0007_0000_0039)) // Caps Lock
+        XCTAssertTrue(sources.contains(0x0007_0000_00E1)) // Left Shift
+        XCTAssertTrue(sources.contains(0x0007_0000_00E3)) // Left Command
+        XCTAssertTrue(sources.contains(0x00FF_0000_0003)) // Fn / Globe
+        XCTAssertTrue(sources.contains(0x000C_0000_00E9)) // Volume Up
+
+        // Power / Sleep / Reset must never be blocked.
+        XCTAssertFalse(sources.contains(0x0007_0000_0066)) // KeyboardPower
+        XCTAssertFalse(sources.contains(0x000C_0000_0030)) // Consumer Power
+        XCTAssertFalse(sources.contains(0x000C_0000_0031)) // Consumer Reset
+        XCTAssertFalse(sources.contains(0x000C_0000_0032)) // Consumer Sleep
+        XCTAssertFalse(sources.contains(0x0001_0000_0081)) // System Power Down
+    }
+
+    func testSecureInputCoveredByHIDBlockingSuppressesWarningAndStallUnblocks() {
+        final class Box: @unchecked Sendable {
+            var secure = true
+            var notifications = 0
+        }
+        let box = Box()
+        let driver = FakeHIDKeyboardDriver()
+        driver.granted = true
+        driver.services = [100: []]
+        let backupURL = tempBackupURL()
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+
+        let hid = HIDKeyboardBlocker(driver: driver, backupURL: backupURL)
+        let testBlocker = LocalInputBlocker(isSecureInputEnabled: { box.secure }, hidBlocker: hid)
+        testBlocker.onStateChange = { box.notifications += 1 }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        testBlocker.noteMainQueueAlive(at: now)
+        testBlocker.evaluateHealth(syncHID: true, tapEnabled: { true }, enableTap: { true }, restartTap: { false })
+        XCTAssertTrue(testBlocker.isKeyboardBlockedInSecureInput)
+        XCTAssertFalse(testBlocker.isSecureInputActive)
+        XCTAssertEqual(box.notifications, 1)
+
+        // Main queue stall clears HID blocking so local keys work again, surfacing Secure Input.
+        testBlocker.noteMainQueueAlive(at: now - LocalInputBlocker.mainQueueStallLimit - 1)
+        testBlocker.evaluateHealth(syncHID: true, tapEnabled: { true }, enableTap: { true }, restartTap: { false })
+        XCTAssertFalse(testBlocker.isKeyboardBlockedInSecureInput)
+        XCTAssertTrue(testBlocker.isSecureInputActive)
+        XCTAssertEqual(driver.services[100], [])
+        XCTAssertEqual(box.notifications, 2)
+
+        // Main queue recovery re-engages HID blocking.
+        testBlocker.noteMainQueueAlive(at: now)
+        testBlocker.evaluateHealth(syncHID: true, tapEnabled: { true }, enableTap: { true }, restartTap: { false })
+        XCTAssertTrue(testBlocker.isKeyboardBlockedInSecureInput)
+        XCTAssertFalse(testBlocker.isSecureInputActive)
+        XCTAssertTrue(HIDKeyboardBlocker.isBlockMapping(driver.services[100] ?? []))
+        XCTAssertEqual(box.notifications, 3)
+
+        testBlocker.stop()
+        XCTAssertEqual(driver.services[100], [])
+    }
 }

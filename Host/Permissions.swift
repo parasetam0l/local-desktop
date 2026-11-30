@@ -1,11 +1,16 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import IOKit.hid
 
 /// The privacy permissions sharing needs.
 enum PermissionKind: CaseIterable, Identifiable, Hashable {
     case screenRecording
     case accessibility
+    case inputMonitoring
+
+    /// Permissions required before sharing can start (shown in Setup Assistant).
+    static let requiredForSharing: [PermissionKind] = [.screenRecording, .accessibility]
 
     var id: Self { self }
 
@@ -13,6 +18,7 @@ enum PermissionKind: CaseIterable, Identifiable, Hashable {
         switch self {
         case .screenRecording: return "Screen Recording"
         case .accessibility: return "Accessibility"
+        case .inputMonitoring: return "Input Monitoring"
         }
     }
 
@@ -21,6 +27,7 @@ enum PermissionKind: CaseIterable, Identifiable, Hashable {
         switch self {
         case .screenRecording: return "Privacy_ScreenCapture"
         case .accessibility: return "Privacy_Accessibility"
+        case .inputMonitoring: return "Privacy_ListenEvent"
         }
     }
 
@@ -29,6 +36,7 @@ enum PermissionKind: CaseIterable, Identifiable, Hashable {
         switch self {
         case .screenRecording: return "ScreenCapture"
         case .accessibility: return "Accessibility"
+        case .inputMonitoring: return "ListenEvent"
         }
     }
 }
@@ -40,6 +48,7 @@ enum Permissions {
         switch kind {
         case .screenRecording: return CGPreflightScreenCaptureAccess()
         case .accessibility: return AXIsProcessTrusted()
+        case .inputMonitoring: return IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
         }
     }
 
@@ -49,6 +58,29 @@ enum Permissions {
         switch kind {
         case .screenRecording: _ = CGRequestScreenCaptureAccess()
         case .accessibility: _ = InputInjector.checkAccessibility(prompt: true)
+        case .inputMonitoring: requestInputMonitoring()
+        }
+    }
+
+    /// `IOHIDRequestAccess` blocks its calling thread while the TCC dialog is open,
+    /// so run it off the main thread and report back on `@MainActor`.
+    static func requestInputMonitoring(completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+        let status = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
+        switch status {
+        case kIOHIDAccessTypeGranted:
+            completion?(true)
+        case kIOHIDAccessTypeDenied:
+            openSettings(.inputMonitoring)
+            completion?(false)
+        default:
+            DispatchQueue.global(qos: .userInitiated).async {
+                let granted = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        completion?(granted)
+                    }
+                }
+            }
         }
     }
 

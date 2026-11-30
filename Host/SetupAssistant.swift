@@ -52,7 +52,7 @@ final class SetupModel: ObservableObject {
 
     /// Fresh installs start with the welcome page; otherwise jump to what's missing.
     private var initialStep: Step {
-        let nothingDone = !hasPIN && !PermissionKind.allCases.contains { isGranted($0) }
+        let nothingDone = !hasPIN && !PermissionKind.requiredForSharing.contains { isGranted($0) }
         if nothingDone { return .welcome }
         if !isGranted(.screenRecording) { return .screenRecording }
         if !isGranted(.accessibility) { return .accessibility }
@@ -65,7 +65,7 @@ final class SetupModel: ObservableObject {
     }
 
     var missing: [String] {
-        var items = PermissionKind.allCases.filter { !isGranted($0) }.map(\.title)
+        var items = PermissionKind.requiredForSharing.filter { !isGranted($0) }.map(\.title)
         if !hasPIN { items.append("PIN") }
         return items
     }
@@ -73,7 +73,7 @@ final class SetupModel: ObservableObject {
     var isComplete: Bool { missing.isEmpty }
 
     func refresh() {
-        for kind in PermissionKind.allCases {
+        for kind in PermissionKind.requiredForSharing {
             let value = environment.isGranted(kind)
             if granted[kind] != value {
                 granted[kind] = value
@@ -377,7 +377,11 @@ private struct PermissionStep: View {
     private var granted: Bool { model.isGranted(kind) }
 
     private var symbol: String {
-        kind == .screenRecording ? "rectangle.dashed.badge.record" : "accessibility"
+        switch kind {
+        case .screenRecording: return "rectangle.dashed.badge.record"
+        case .accessibility: return "accessibility"
+        case .inputMonitoring: return "keyboard"
+        }
     }
 
     private var message: String {
@@ -386,6 +390,8 @@ private struct PermissionStep: View {
             return "LocalDesktop streams this Mac's screen to your paired devices, encrypted. Nothing is recorded or stored."
         case .accessibility:
             return "This lets your iPhone move the pointer, click, scroll, and type on this Mac."
+        case .inputMonitoring:
+            return "This lets LocalDesktop block this Mac's physical keyboard even during macOS Secure Input (password fields and Terminal)."
         }
     }
 

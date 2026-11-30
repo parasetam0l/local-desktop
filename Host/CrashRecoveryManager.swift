@@ -285,6 +285,9 @@ final class CrashRecoveryManager {
         }
         close(kq)
 
+        // Restore any HID keyboard mappings immediately if the host died abnormally.
+        HIDKeyboardBlocker.restoreFromBackupIfPresent()
+
         // Give the file system a moment (150ms) to settle any write from applicationWillTerminate
         usleep(150_000)
 

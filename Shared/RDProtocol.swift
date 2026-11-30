@@ -405,8 +405,12 @@ struct HostStateMsg: Codable, Equatable {
     /// keyboard's own light (nil from older Macs, which don't say).
     var capsLock: Bool? = nil
     /// Whether macOS Secure Input is active while local input blocking is on, so
-    /// keyboard input on the Mac isn't blocked right now (nil when off or from older Macs).
+    /// keyboard input on the Mac isn't blocked right now (nil when off, covered by
+    /// Input Monitoring, or from older Macs).
     var secureInputActive: Bool? = nil
+    /// Whether local input blocking is on without Input Monitoring permission, so
+    /// macOS Secure Input can bypass keyboard blocking (nil when off, granted, or older Macs).
+    var localInputNeedsInputMonitoring: Bool? = nil
     /// Whether the Mac takes `unlockScreen` (nil from older Macs, which can't).
     var unlockScreen: Bool? = nil
 }

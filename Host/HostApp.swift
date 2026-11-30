@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        HostServer.shared.stop()
         CrashRecoveryManager.shared.markCleanExit()
     }
 }

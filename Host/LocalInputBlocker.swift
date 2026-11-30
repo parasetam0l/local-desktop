@@ -11,30 +11,35 @@ import Foundation
 /// taps see the event), so a moved pointer is put back where LocalDesktop last left it.
 /// The tap runs on its own thread because every input event on the Mac waits for its
 /// callback. macOS removes the tap with the process, so input comes back even if
-/// LocalDesktop quits or crashes. Password fields (Secure Input) hide keystrokes from
-/// event taps, so typing into one isn't blocked; `isSecureInputActive` tracks that
-/// state (including when another app leaves Secure Input active after leaving a password
-/// field) and the heartbeat keeps the tap enabled once macOS allows it again. Key
-/// releases pass so nothing stays pressed. A volume key held when blocking starts keeps
-/// acting until it stops, because its release never reaches the tap.
+/// LocalDesktop quits or crashes. Password fields and Terminal password prompts
+/// (macOS Secure Input) hide keystrokes from event taps; when Input Monitoring is
+/// granted, `HIDKeyboardBlocker` also drops physical keyboard events inside `hidd`
+/// (`UserKeyMapping`) so Secure Input cannot bypass keyboard blocking. When Input
+/// Monitoring isn't granted, `isSecureInputActive` tracks whether Secure Input is
+/// currently letting keyboard input through, and the heartbeat keeps the tap enabled
+/// once macOS allows it again. Key releases pass so nothing stays pressed.
 ///
 /// Sessions run on the main queue, so anything that stalls it, such as a modal alert,
 /// stops sessions from ending or injecting input, and only the Mac's own input can clear
-/// it. So blocking lets input through while the main queue is stuck.
+/// it. So blocking lets input through (and clears HID key mappings) while the main
+/// queue is stuck.
 final class LocalInputBlocker: @unchecked Sendable {
     /// `InputInjector` sets this as the user data of every event it posts.
     static let injectedEventTag: Int64 = 0x4C44_6573_6B74 // "LDeskt"
 
     private let lock = NSLock()
     private let isSecureInputEnabled: @Sendable () -> Bool
+    private let hidBlocker: HIDKeyboardBlocker
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
+    private var stallTimer: CFRunLoopTimer?
     /// Where LocalDesktop last put the pointer; set before the tap starts, then only on its thread.
     private var heldPosition: CGPoint?
     /// How long the main queue may go quiet before the Mac's own input passes.
     static let mainQueueStallLimit: TimeInterval = 3
     private var lastMainQueueBeat: TimeInterval?
     private var _isSecureInputActive = false
+    private var _isHIDBlockingActive = false
     private var restartedWhileDisabled = false
     private var heartbeat: DispatchSourceTimer?
     private var _onStateChange: (@Sendable () -> Void)?
@@ -43,12 +48,18 @@ final class LocalInputBlocker: @unchecked Sendable {
         set { lock.withLock { _onStateChange = newValue } }
     }
 
-    init(isSecureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() }) {
+    init(isSecureInputEnabled: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
+         hidBlocker: HIDKeyboardBlocker = HIDKeyboardBlocker()) {
         self.isSecureInputEnabled = isSecureInputEnabled
+        self.hidBlocker = hidBlocker
     }
 
     var isActive: Bool { lock.withLock { tap != nil } }
+    /// True when macOS Secure Input is active *and* HID keyboard blocking isn't active
+    /// to cover it, so physical keyboard input can reach password fields.
     var isSecureInputActive: Bool { lock.withLock { _isSecureInputActive } }
+    /// True when `HIDKeyboardBlocker` is actively dropping physical keystrokes inside `hidd`.
+    var isKeyboardBlockedInSecureInput: Bool { lock.withLock { _isHIDBlockingActive } }
 
     /// Starts blocking. False when macOS refuses the event tap, which needs the
     /// Accessibility permission.
@@ -76,11 +87,29 @@ final class LocalInputBlocker: @unchecked Sendable {
             let runLoop = CFRunLoopGetCurrent()
             CFRunLoopAddSource(runLoop, source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
-            let secure = isSecureInputEnabled()
+
+            let stalled = lock.withLock { isMainQueueStalledLocked }
+            let hidActive = stalled ? false : hidBlocker.syncBlocking()
+            let rawSecure = isSecureInputEnabled()
+            let timer = CFRunLoopTimerCreateWithHandler(
+                kCFAllocatorDefault,
+                CFAbsoluteTimeGetCurrent() + 1,
+                1,
+                0,
+                0
+            ) { [weak self] _ in
+                self?.checkMainQueueStallOnBlockerThread()
+            }
+            if let timer {
+                CFRunLoopAddTimer(runLoop, timer, .commonModes)
+            }
+
             lock.withLock {
                 self.tap = tap
                 self.runLoop = runLoop
-                self._isSecureInputActive = secure
+                self.stallTimer = timer
+                self._isHIDBlockingActive = hidActive
+                self._isSecureInputActive = rawSecure && !hidActive
             }
             created = true
             started.signal()
@@ -92,6 +121,24 @@ final class LocalInputBlocker: @unchecked Sendable {
         started.wait()
         if created { startHeartbeat() }
         return created
+    }
+
+    /// Runs on the blocker's own runloop thread so a stalled main queue can't delay it.
+    private func checkMainQueueStallOnBlockerThread() {
+        let (active, stalled) = lock.withLock { (tap != nil, isMainQueueStalledLocked) }
+        guard active, stalled, hidBlocker.isBlocking else { return }
+        hidBlocker.unblockAll()
+        let rawSecure = isSecureInputEnabled()
+        let changed = lock.withLock {
+            let oldHID = _isHIDBlockingActive
+            let oldSecure = _isSecureInputActive
+            _isHIDBlockingActive = false
+            _isSecureInputActive = rawSecure
+            return oldHID || (oldSecure != rawSecure)
+        }
+        if changed {
+            onStateChange?()
+        }
     }
 
     /// Runs on the same queue as sessions, so it stops exactly when they do.
@@ -121,16 +168,22 @@ final class LocalInputBlocker: @unchecked Sendable {
     func stop() {
         heartbeat?.cancel()
         heartbeat = nil
-        let (tap, runLoop) = lock.withLock {
+        let (tap, runLoop, stallTimer) = lock.withLock {
             defer {
                 self.tap = nil
                 self.runLoop = nil
+                self.stallTimer = nil
                 self.heldPosition = nil
                 self.lastMainQueueBeat = nil
                 self._isSecureInputActive = false
+                self._isHIDBlockingActive = false
                 self.restartedWhileDisabled = false
             }
-            return (self.tap, self.runLoop)
+            return (self.tap, self.runLoop, self.stallTimer)
+        }
+        hidBlocker.unblockAll()
+        if let stallTimer {
+            CFRunLoopTimerInvalidate(stallTimer)
         }
         guard let tap, let runLoop else { return }
         CGEvent.tapEnable(tap: tap, enable: false)
@@ -138,12 +191,13 @@ final class LocalInputBlocker: @unchecked Sendable {
         CFRunLoopStop(runLoop)
     }
 
-    /// Re-checks Secure Input and verifies macOS didn't leave the tap disabled (e.g.
-    /// after a timeout during Secure Input or across sleep/wake).
+    /// Re-checks Secure Input, syncs HID keyboard blocking, and verifies macOS didn't
+    /// leave the tap disabled (e.g. after a timeout during Secure Input or across sleep/wake).
     func refreshHealth() {
         let tap = lock.withLock { self.tap }
         guard let tap else { return }
         evaluateHealth(
+            syncHID: true,
             tapEnabled: { CGEvent.tapIsEnabled(tap: tap) },
             enableTap: {
                 CGEvent.tapEnable(tap: tap, enable: true)
@@ -156,30 +210,42 @@ final class LocalInputBlocker: @unchecked Sendable {
         )
     }
 
-    func evaluateHealth(tapEnabled: () -> Bool,
+    func evaluateHealth(syncHID: Bool = false,
+                        tapEnabled: () -> Bool,
                         enableTap: () -> Bool,
                         restartTap: () -> Bool) {
-        let secure = isSecureInputEnabled()
-        let (wasSecure, alreadyRestarted) = lock.withLock {
-            let previousSecure = _isSecureInputActive
-            _isSecureInputActive = secure
-            return (previousSecure, restartedWhileDisabled)
+        if syncHID {
+            if lock.withLock({ isMainQueueStalledLocked }) {
+                hidBlocker.unblockAll()
+            } else {
+                hidBlocker.syncBlocking()
+            }
         }
-        var stateChanged = (secure != wasSecure)
+        let rawSecure = isSecureInputEnabled()
+        let hidActive = hidBlocker.isBlocking
+        let effectiveSecure = rawSecure && !hidActive
+        let (wasSecure, wasHIDActive, alreadyRestarted) = lock.withLock {
+            let previousSecure = _isSecureInputActive
+            let previousHID = _isHIDBlockingActive
+            _isSecureInputActive = effectiveSecure
+            _isHIDBlockingActive = hidActive
+            return (previousSecure, previousHID, restartedWhileDisabled)
+        }
+        var stateChanged = (effectiveSecure != wasSecure) || (hidActive != wasHIDActive)
 
         if tapEnabled() {
             lock.withLock { restartedWhileDisabled = false }
         } else if enableTap() {
             lock.withLock { restartedWhileDisabled = false }
-        } else if !secure && !alreadyRestarted {
+        } else if !rawSecure && !alreadyRestarted {
             // macOS may keep an old Mach port disabled after wake/unlock or a timeout;
             // replace it once per disable episode once Secure Input is clear.
             let restarted = restartTap()
-            let nowSecure = lock.withLock {
+            let (nowSecure, nowHID) = lock.withLock {
                 restartedWhileDisabled = true
-                return _isSecureInputActive
+                return (_isSecureInputActive, _isHIDBlockingActive)
             }
-            if !restarted || nowSecure != wasSecure {
+            if !restarted || nowSecure != wasSecure || nowHID != wasHIDActive {
                 stateChanged = true
             }
         }

@@ -132,9 +132,15 @@ struct SessionPanel: View {
                 }
             }
             if session.blocksMacInput == true, session.isMacSecureInputActive {
-                Text("Trackpad and mouse are blocked, but macOS Secure Input is active so keyboard input isn't blocked. If you left a password field, focus another text field or lock and unlock the Mac.")
+                Text("Trackpad and mouse are blocked, but macOS Secure Input is active so keyboard input isn't blocked. Allow Input Monitoring for LocalDesktop on the Mac to cover password fields and Terminal, or leave the password field.")
                     .font(.caption)
                     .foregroundStyle(SessionStyle.danger)
+                    .padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if session.blocksMacInput == true, session.macLocalInputNeedsInputMonitoring {
+                Text("Allow Input Monitoring in LocalDesktop on the Mac so password fields and Terminal Secure Input stay blocked.")
+                    .font(.caption)
+                    .foregroundStyle(SessionStyle.secondaryText)
                     .padding(.horizontal, 4)
                     .fixedSize(horizontal: false, vertical: true)
             }

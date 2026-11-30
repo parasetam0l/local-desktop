@@ -203,6 +203,8 @@ final class HostServer: ObservableObject {
     @Published var captureError: String?
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var screenGranted = false
+    @Published private(set) var inputMonitoringGranted = false
+    @Published private(set) var visitedInputMonitoringSettings = false
     @Published private(set) var isHostLocked = HostServer.readIsLocked()
     @Published private(set) var isDisplaySleeping = false
     /// Whether this MacBook's lid is shut, and whether a non-built-in display is active.
@@ -224,9 +226,12 @@ final class HostServer: ObservableObject {
     @Published private(set) var blocksLocalInput = UserDefaults.standard.bool(forKey: HostServer.blocksLocalInputKey)
     /// Whether they're blocked right now.
     @Published private(set) var isBlockingLocalInput = false
-    /// Whether macOS Secure Input is active right now while local input blocking is on.
+    /// Whether macOS Secure Input is active right now and letting keyboard input through.
     @Published private(set) var isSecureInputActive = false
+    /// Whether HID keyboard blocking (`UserKeyMapping`) is covering Secure Input too.
+    @Published private(set) var isKeyboardBlockedInSecureInput = false
     @Published private(set) var localInputBlockError: String?
+    private var isConsoleSessionActive = true
 
     nonisolated static let computerName: String = Host.current().localizedName ?? "Mac"
 
@@ -311,6 +316,8 @@ final class HostServer: ObservableObject {
     }
 
     private init() {
+        HIDKeyboardBlocker.restoreFromBackupIfPresent()
+        inputMonitoringGranted = Permissions.isGranted(.inputMonitoring)
         let gate = sessionGate
         ScreenStreamer.shared.onVideoPacket = { packet in
             gate.broadcastVideo(packet)
@@ -370,6 +377,19 @@ final class HostServer: ObservableObject {
             if !server.activeSessions.isEmpty, !server.isHeadlessClosedLid {
                 server.restartCapture()
             }
+        }
+        observe(workspace, NSWorkspace.didWakeNotification) { server, _ in
+            server.refreshLocalInputBlocking()
+        }
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { server, _ in
+            server.isConsoleSessionActive = false
+            server.updateLocalInputBlocking()
+            server.broadcastHostState()
+        }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { server, _ in
+            server.isConsoleSessionActive = true
+            server.refreshLocalInputBlocking()
+            server.broadcastHostState()
         }
         // Displays came or went (lid opened, display plugged in); pick capture back up.
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { server, _ in
@@ -590,10 +610,18 @@ final class HostServer: ObservableObject {
         clientName = nil
     }
 
-    /// Re-checks both privacy permissions without prompting.
+    /// Re-checks privacy permissions without prompting.
     func refreshPermissions() {
         accessibilityGranted = Permissions.isGranted(.accessibility)
         screenGranted = Permissions.isGranted(.screenRecording)
+        let inputMon = Permissions.isGranted(.inputMonitoring)
+        if inputMon != inputMonitoringGranted {
+            inputMonitoringGranted = inputMon
+            if inputBlocker.isActive {
+                inputBlocker.refreshHealth()
+            }
+            broadcastHostState()
+        }
     }
 
     /// Re-reads the Mac's displays; clients hear about any change. A chosen display
@@ -1193,6 +1221,7 @@ final class HostServer: ObservableObject {
                      windowActions: true,
                      capsLock: InputInjector.isCapsLockOn,
                      secureInputActive: isBlockingLocalInput && isSecureInputActive ? true : nil,
+                     localInputNeedsInputMonitoring: blocksLocalInput && !inputMonitoringGranted ? true : nil,
                      unlockScreen: true)
     }
 
@@ -1246,13 +1275,24 @@ final class HostServer: ObservableObject {
         guard on != blocksLocalInput else { return }
         blocksLocalInput = on
         UserDefaults.standard.set(on, forKey: Self.blocksLocalInputKey)
+        inputMonitoringGranted = Permissions.isGranted(.inputMonitoring)
         updateLocalInputBlocking()
         broadcastHostState()
     }
 
+    func requestInputMonitoringPermission() {
+        visitedInputMonitoringSettings = true
+        Permissions.requestInputMonitoring { [weak self] _ in
+            guard let self else { return }
+            self.refreshPermissions()
+            self.refreshLocalInputBlocking()
+            self.broadcastHostState()
+        }
+    }
+
     /// Blocks the Mac's own input while the setting is on and a device is connected.
     private func updateLocalInputBlocking() {
-        let wanted = blocksLocalInput && !activeSessions.isEmpty
+        let wanted = blocksLocalInput && !activeSessions.isEmpty && isConsoleSessionActive
         if wanted, !inputBlocker.isActive {
             localInputBlockError = inputBlocker.start()
                 ? nil
@@ -1263,6 +1303,7 @@ final class HostServer: ObservableObject {
         }
         isBlockingLocalInput = inputBlocker.isActive
         isSecureInputActive = isBlockingLocalInput && inputBlocker.isSecureInputActive
+        isKeyboardBlockedInSecureInput = isBlockingLocalInput && inputBlocker.isKeyboardBlockedInSecureInput
     }
 
     private func refreshLocalInputBlocking() {
@@ -1274,12 +1315,13 @@ final class HostServer: ObservableObject {
     }
 
     private func localInputBlockerStateChanged() {
-        let wanted = blocksLocalInput && !activeSessions.isEmpty
+        let wanted = blocksLocalInput && !activeSessions.isEmpty && isConsoleSessionActive
         if wanted && !inputBlocker.isActive {
             localInputBlockError = "macOS didn't allow it. Check that LocalDesktop is on under Privacy & Security → Accessibility."
         }
         isBlockingLocalInput = inputBlocker.isActive
         isSecureInputActive = isBlockingLocalInput && inputBlocker.isSecureInputActive
+        isKeyboardBlockedInSecureInput = isBlockingLocalInput && inputBlocker.isKeyboardBlockedInSecureInput
         broadcastHostState()
     }
 

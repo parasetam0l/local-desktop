@@ -97,6 +97,8 @@ final class ClientSession: ObservableObject {
     @Published private(set) var blocksMacInput: Bool?
     /// Whether macOS Secure Input is keeping keyboard input unblocked on the Mac right now.
     @Published private(set) var isMacSecureInputActive = false
+    /// Whether the Mac needs Input Monitoring permission before keyboard blocking covers Secure Input.
+    @Published private(set) var macLocalInputNeedsInputMonitoring = false
     /// The Mac can close, minimise and place its front window for this device.
     @Published private(set) var macWindowActions = false
     /// Whether the Mac can be unlocked from here (`unlockScreen`, newer Macs only).
@@ -556,6 +558,7 @@ final class ClientSession: ObservableObject {
             isDisplaySleeping = msg.isDisplaySleeping
             blocksMacInput = msg.blocksLocalInput
             isMacSecureInputActive = msg.secureInputActive ?? false
+            macLocalInputNeedsInputMonitoring = msg.localInputNeedsInputMonitoring ?? false
             hidesMacDock = msg.hidesDock
             macCapsLock = msg.capsLock
             macWindowActions = msg.windowActions ?? false
@@ -1238,7 +1241,10 @@ final class ClientSession: ObservableObject {
     func setBlocksMacInput(_ on: Bool) {
         guard phase == .connected, blocksMacInput != nil else { return }
         blocksMacInput = on
-        if !on { isMacSecureInputActive = false }
+        if !on {
+            isMacSecureInputActive = false
+            macLocalInputNeedsInputMonitoring = false
+        }
         sendJSON(.setLocalInputBlock, RDSetLocalInputBlockMsg(enabled: on))
     }
 

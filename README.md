@@ -15,7 +15,7 @@ Both apps speak the same custom TCP protocol (see [`Protocol.md`](Protocol.md)) 
 - **Hardware-Accelerated Video (HEVC & H.264)** — real-time hardware video compression via `VideoToolbox`, rendered with `AVSampleBufferDisplayLayer`.
 - **Live Adaptive Bitrate (ABR) & Anti-Bufferbloat** — RTT telemetry scales the bitrate (to the slowest connected client) and stale P-frames are dropped instead of queued when Wi-Fi backs up.
 - **Display picker** — on a Mac with several displays, choose which one to stream from the iPhone (session menu → Display, which also shows the only display when there's one) or the Mac's menu bar. Every connected device follows the choice, and pointer input maps to that display.
-- **Block the Mac's keyboard and trackpad** — optional and off by default: while a device is connected, the Mac ignores its own keyboard, trackpad, and mouse (say, a cat on the keyboard), and only connected devices can type and click. Switch it in the Mac's menu (Stream) or the iPhone's session menu. Input comes back when the last device disconnects or LocalDesktop quits. Password fields aren't covered (macOS hides them from event taps), and the Touch ID / power button still works.
+- **Block the Mac's keyboard and trackpad** — optional and off by default: while a device is connected, the Mac ignores its own keyboard, trackpad, and mouse (say, a cat on the keyboard), and only connected devices can type and click. Switch it in the Mac's menu (Stream) or the iPhone's session menu. Input comes back when the last device disconnects or LocalDesktop quits. With **Input Monitoring** allowed in System Settings, the Mac's keyboard stays blocked even during macOS Secure Input (password fields and Terminal password prompts), while the Touch ID / power button still works.
 - **Automatic Display Wake** — multi-vector background wake pulses wake sleeping displays immediately upon connection without manual interaction.
 - **Wake-on-LAN** — tapping a recent Mac sends a magic packet first and keeps retrying for a minute while it wakes.
 - **Mac identity pinning** — every Mac has a long-term Ed25519 identity. The iPhone pins it when pairing and refuses to talk to anything else claiming to be that Mac.
@@ -92,8 +92,9 @@ To change the team permanently, edit `DEVELOPMENT_TEAM` (and the host's `CODE_SI
 ### macOS permissions (host, first run)
 
 1. **Screen Recording** — prompted when sharing starts (ScreenCaptureKit). Grant it in *System Settings → Privacy & Security → Screen Recording*.
-2. **Accessibility / Input Monitoring** — required to inject mouse/keyboard events. The menu bar UI shows a warning and a button to open the permission dialog until granted.
-3. **Local Network** — macOS asks once when the listener starts.
+2. **Accessibility** — required to inject mouse/keyboard events and block local input. The setup assistant prompts until granted.
+3. **Input Monitoring** — optional; needed only if you want **Block this Mac's keyboard and trackpad** to keep blocking physical keys during macOS Secure Input (password fields and Terminal password prompts).
+4. **Local Network** — macOS asks once when the listener starts.
 
 macOS ties these permissions to the app's code signature: after signing with a different team
 or certificate, remove the old entries and grant them again.

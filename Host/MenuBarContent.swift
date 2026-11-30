@@ -19,6 +19,7 @@ enum SetupItem: Hashable, Identifiable {
         switch self {
         case .permission(.screenRecording): return "rectangle.dashed.badge.record"
         case .permission(.accessibility): return "accessibility"
+        case .permission(.inputMonitoring): return "keyboard"
         case .pin: return "lock.shield"
         }
     }
@@ -43,6 +44,8 @@ struct MenuBarState {
     var blocksLocalInput = false
     var isBlockingLocalInput = false
     var isSecureInputActive = false
+    var inputMonitoringGranted = false
+    var visitedInputMonitoringSettings = false
     var localInputBlockError: String?
     var devices: [TrustedDevice] = []
     var launchAtLogin = false
@@ -71,6 +74,8 @@ struct MenuBarActions {
     var setCodec: Action<RDCodec> = { _ in }
     var setDisplay: Action<CGDirectDisplayID> = { _ in }
     var setBlocksLocalInput: Action<Bool> = { _ in }
+    var requestInputMonitoring: Command = {}
+    var relaunch: Command = {}
     var revoke: Action<String> = { _ in }
     var changePIN: @MainActor @Sendable (String) async -> Void = { _ in }
     var clearLockout: Command = {}
@@ -358,7 +363,7 @@ struct MenuBarContent: View {
     private var localInputFooter: String {
         if let error = state.localInputBlockError { return error }
         if state.isBlockingLocalInput && state.isSecureInputActive {
-            return "Trackpad and mouse are blocked, but macOS Secure Input is active so keyboard input isn't blocked. If you left a password field, focus another text field or lock and unlock the Mac."
+            return "Trackpad and mouse are blocked, but macOS Secure Input is active so keyboard input isn't blocked. Allow Input Monitoring above to block the keyboard during password fields and Terminal, or leave the password field."
         }
         if state.isBlockingLocalInput { return "Blocked now. Only connected devices can type and click." }
         return "While a device is connected. Input comes back when the last one disconnects."
@@ -407,6 +412,24 @@ struct MenuBarContent: View {
                        isOn: Binding(get: { state.blocksLocalInput }, set: { [actions] in actions.setBlocksLocalInput($0) }))
                     .toggleStyle(.switch)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if state.blocksLocalInput && !state.inputMonitoringGranted {
+                PanelRow(verticalPadding: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Allow Input Monitoring so keyboard blocking also covers macOS Secure Input (password fields and Terminal).")
+                            .font(.caption)
+                            .foregroundStyle(PanelStyle.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button("Allow Input Monitoring…", action: actions.requestInputMonitoring)
+                                .buttonStyle(PanelButtonStyle(compact: true))
+                            if state.visitedInputMonitoringSettings {
+                                Button("Relaunch", action: actions.relaunch)
+                                    .buttonStyle(PanelButtonStyle(compact: true))
+                            }
+                        }
+                    }
+                }
             }
         }
         .controlSize(.small)
