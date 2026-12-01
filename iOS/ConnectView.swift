@@ -40,6 +40,13 @@ struct ConnectView: View {
                                     status: "Available now",
                                     trusted: app.isPaired(host.serverId))
                             }
+                            .contextMenu {
+                                if let serverId = host.serverId, !serverId.isEmpty {
+                                    Menu("Auto-unlock on connect", systemImage: UnlockPasswordStore.biometrySymbol) {
+                                        AutoUnlockMenuChoices(app: app, serverId: serverId)
+                                    }
+                                }
+                            }
                             .listRowBackground(SessionStyle.raised)
                         }
                     }
@@ -63,6 +70,13 @@ struct ConnectView: View {
                                 row(name: recent.name,
                                     status: recentStatus(recent),
                                     trusted: app.isPaired(recent.serverId))
+                            }
+                            .contextMenu {
+                                if !recent.serverId.isEmpty {
+                                    Menu("Auto-unlock on connect", systemImage: UnlockPasswordStore.biometrySymbol) {
+                                        AutoUnlockMenuChoices(app: app, serverId: recent.serverId)
+                                    }
+                                }
                             }
                             .listRowBackground(SessionStyle.raised)
                         }

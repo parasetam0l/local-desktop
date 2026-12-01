@@ -209,4 +209,133 @@ final class ClientSessionPolicyTests: XCTestCase {
         XCTAssertTrue(reset.settledRequest)
         XCTAssertEqual(reset.userConfirmedLabel, "Mac's own")
     }
+
+    func testAutoUnlockPolicyGlobalDefaultAndPerServerOverride() {
+        XCTAssertFalse(AutoUnlockPolicy.isEnabled(globalDefault: false, serverOverride: nil))
+        XCTAssertTrue(AutoUnlockPolicy.isEnabled(globalDefault: true, serverOverride: nil))
+        XCTAssertTrue(AutoUnlockPolicy.isEnabled(globalDefault: false, serverOverride: true))
+        XCTAssertFalse(AutoUnlockPolicy.isEnabled(globalDefault: true, serverOverride: false))
+    }
+
+    func testAutoUnlockStateTriggersOncePerAwakeLockedConnection() {
+        var state = ClientAutoUnlockState()
+        state.resetForNewConnection()
+
+        XCTAssertTrue(state.didReceiveHostState(isLocked: true,
+                                                isDisplaySleeping: false,
+                                                autoUnlockEnabled: true,
+                                                macUnlockScreen: true,
+                                                hasUnlockPassword: true,
+                                                hasBiometrics: true,
+                                                unlockFailed: false,
+                                                isUnlocking: false,
+                                                isAppActive: true))
+        XCTAssertFalse(state.pendingForConnection)
+
+        // Subsequent hostState messages while still locked do not re-trigger.
+        XCTAssertFalse(state.didReceiveHostState(isLocked: true,
+                                                 isDisplaySleeping: false,
+                                                 autoUnlockEnabled: true,
+                                                 macUnlockScreen: true,
+                                                 hasUnlockPassword: true,
+                                                 hasBiometrics: true,
+                                                 unlockFailed: false,
+                                                 isUnlocking: false,
+                                                 isAppActive: true))
+    }
+
+    func testAutoUnlockStateWaitsWhileDisplaySleepingThenTriggersOnWake() {
+        var state = ClientAutoUnlockState()
+        state.resetForNewConnection()
+
+        // Sleeping display masks lock state (`reportsLocked == false`); stay armed.
+        XCTAssertFalse(state.didReceiveHostState(isLocked: false,
+                                                 isDisplaySleeping: true,
+                                                 autoUnlockEnabled: true,
+                                                 macUnlockScreen: true,
+                                                 hasUnlockPassword: true,
+                                                 hasBiometrics: true,
+                                                 unlockFailed: false,
+                                                 isUnlocking: false,
+                                                 isAppActive: true))
+        XCTAssertTrue(state.pendingForConnection)
+
+        // Display wakes and reports locked: triggers once.
+        XCTAssertTrue(state.didReceiveHostState(isLocked: true,
+                                                isDisplaySleeping: false,
+                                                autoUnlockEnabled: true,
+                                                macUnlockScreen: true,
+                                                hasUnlockPassword: true,
+                                                hasBiometrics: true,
+                                                unlockFailed: false,
+                                                isUnlocking: false,
+                                                isAppActive: true))
+        XCTAssertFalse(state.pendingForConnection)
+    }
+
+    func testAutoUnlockStateDisarmsOnUnlockedConnectAndRespectsGuards() {
+        var state = ClientAutoUnlockState()
+        state.resetForNewConnection()
+
+        // Connecting to an already-unlocked Mac disarms so locking later doesn't auto-unlock.
+        XCTAssertFalse(state.didReceiveHostState(isLocked: false,
+                                                 isDisplaySleeping: false,
+                                                 autoUnlockEnabled: true,
+                                                 macUnlockScreen: true,
+                                                 hasUnlockPassword: true,
+                                                 hasBiometrics: true,
+                                                 unlockFailed: false,
+                                                 isUnlocking: false,
+                                                 isAppActive: true))
+        XCTAssertFalse(state.pendingForConnection)
+        XCTAssertFalse(state.didReceiveHostState(isLocked: true,
+                                                 isDisplaySleeping: false,
+                                                 autoUnlockEnabled: true,
+                                                 macUnlockScreen: true,
+                                                 hasUnlockPassword: true,
+                                                 hasBiometrics: true,
+                                                 unlockFailed: false,
+                                                 isUnlocking: false,
+                                                 isAppActive: true))
+
+        // Each guard prevents triggering and disarms when awake.
+        let guardCases: [(Bool, Bool, Bool, Bool, Bool, Bool, Bool)] = [
+            (false, true, true, true, false, false, true),  // autoUnlockEnabled = false
+            (true, false, true, true, false, false, true),  // macUnlockScreen = false
+            (true, true, false, true, false, false, true),  // hasUnlockPassword = false
+            (true, true, true, false, false, false, true),  // hasBiometrics = false
+            (true, true, true, true, true, false, true),    // unlockFailed = true
+            (true, true, true, true, false, true, true),    // isUnlocking = true
+            (true, true, true, true, false, false, false),  // isAppActive = false
+        ]
+        for c in guardCases {
+            state.resetForNewConnection()
+            XCTAssertFalse(state.didReceiveHostState(isLocked: true,
+                                                     isDisplaySleeping: false,
+                                                     autoUnlockEnabled: c.0,
+                                                     macUnlockScreen: c.1,
+                                                     hasUnlockPassword: c.2,
+                                                     hasBiometrics: c.3,
+                                                     unlockFailed: c.4,
+                                                     isUnlocking: c.5,
+                                                     isAppActive: c.6))
+            XCTAssertFalse(state.pendingForConnection)
+        }
+
+        // clear() disarms pending state; resetForNewConnection() re-arms on reconnect.
+        state.resetForNewConnection()
+        XCTAssertTrue(state.pendingForConnection)
+        state.clear()
+        XCTAssertFalse(state.pendingForConnection)
+        state.resetForNewConnection()
+        XCTAssertTrue(state.didReceiveHostState(isLocked: true,
+                                                isDisplaySleeping: false,
+                                                autoUnlockEnabled: true,
+                                                macUnlockScreen: true,
+                                                hasUnlockPassword: true,
+                                                hasBiometrics: true,
+                                                unlockFailed: false,
+                                                isUnlocking: false,
+                                                isAppActive: true))
+    }
 }

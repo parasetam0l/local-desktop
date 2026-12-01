@@ -107,6 +107,11 @@ final class ClientSession: ObservableObject {
     @Published private(set) var hasUnlockPassword = false
     /// The last unlock left the Mac locked, so the saved password is probably out of date.
     @Published private(set) var unlockFailed = false
+    /// Whether connecting to a locked Mac with a saved password triggers biometrics automatically.
+    var autoUnlockOnConnect = false
+    private var autoUnlockState = ClientAutoUnlockState()
+    private var isUnlocking = false
+    private var unlockFailureCheckTask: Task<Void, Never>?
     /// The Mac's front window as last reported (see `requestFrontWindow`).
     @Published private(set) var frontWindow: RDFrontWindowMsg?
     @Published var showDebugHUD = false {
@@ -297,6 +302,9 @@ final class ClientSession: ObservableObject {
         ClientLog.write("disconnect (user)")
         userInitiatedDisconnect = true
         resetWakeState()
+        autoUnlockState.clear()
+        unlockFailureCheckTask?.cancel()
+        unlockFailureCheckTask = nil
         handshakeTimeoutTask?.cancel()
         handshakeTimeoutTask = nil
         stopPing()
@@ -313,6 +321,9 @@ final class ClientSession: ObservableObject {
     }
 
     private func tearDownConnection() {
+        autoUnlockState.clear()
+        unlockFailureCheckTask?.cancel()
+        unlockFailureCheckTask = nil
         handshakeTimeoutTask?.cancel()
         handshakeTimeoutTask = nil
         mirrorRequestTimeout?.cancel()
@@ -508,6 +519,7 @@ final class ClientSession: ObservableObject {
                 return
             }
             mirrorSizeState.resetForNewConnection()
+            autoUnlockState.resetForNewConnection()
             mirrorSize = nil
             mirrorRequestTimeout?.cancel()
             mirrorRequestTimeout = nil
@@ -564,7 +576,11 @@ final class ClientSession: ObservableObject {
             macWindowActions = msg.windowActions ?? false
             macUnlockScreen = msg.unlockScreen ?? false
             hasUnlockPassword = UnlockPasswordStore.hasPassword(serverId: serverId)
-            if !msg.isLocked { unlockFailed = false }
+            if !msg.isLocked {
+                unlockFailed = false
+                unlockFailureCheckTask?.cancel()
+                unlockFailureCheckTask = nil
+            }
             if !sentTextFocusPreference {
                 sentTextFocusPreference = true
                 // Macs before 1.2.13 ignore this.
@@ -592,6 +608,21 @@ final class ClientSession: ObservableObject {
                                                             isHeadlessClosedLid: isHeadlessClosedLid,
                                                             isDisplaySleeping: isDisplaySleeping) {
                     wakeHostDisplay()
+                }
+            }
+            if autoUnlockState.didReceiveHostState(
+                isLocked: isHostLocked,
+                isDisplaySleeping: isDisplaySleeping,
+                autoUnlockEnabled: autoUnlockOnConnect,
+                macUnlockScreen: macUnlockScreen,
+                hasUnlockPassword: hasUnlockPassword,
+                hasBiometrics: UnlockPasswordStore.biometryType != nil,
+                unlockFailed: unlockFailed,
+                isUnlocking: isUnlocking,
+                isAppActive: UIApplication.shared.applicationState == .active
+            ) {
+                Task { [weak self] in
+                    await self?.unlockWithBiometrics()
                 }
             }
 
@@ -991,31 +1022,46 @@ final class ClientSession: ObservableObject {
         }
         hasUnlockPassword = true
         unlockFailed = false
+        unlockFailureCheckTask?.cancel()
+        unlockFailureCheckTask = nil
     }
 
     func forgetUnlockPassword() {
         UnlockPasswordStore.delete(serverId: serverId)
         hasUnlockPassword = false
         unlockFailed = false
+        unlockFailureCheckTask?.cancel()
+        unlockFailureCheckTask = nil
     }
 
     /// Face ID / Touch ID, then the Mac types the saved password at its lock screen.
     func unlockWithBiometrics() async {
-        guard phase == .connected, macUnlockScreen, isHostLocked else { return }
+        guard phase == .connected, macUnlockScreen, isHostLocked, !isUnlocking else { return }
+        isUnlocking = true
+        defer { isUnlocking = false }
+
         let id = serverId
+        let generation = connectionGeneration
         switch await UnlockPasswordStore.read(serverId: id, macName: displayName) {
         case .failure(.cancelled):
             return
         case .failure(.missing):
+            guard phase == .connected, connectionGeneration == generation, serverId == id else { return }
             hasUnlockPassword = UnlockPasswordStore.hasPassword(serverId: id)
             post("Saved password is gone. Save it again.", symbol: "key", isFailure: true)
         case .success(let password):
-            guard phase == .connected, serverId == id, isHostLocked else { return }
+            guard phase == .connected, connectionGeneration == generation, serverId == id, isHostLocked else { return }
             sendJSON(.unlockScreen, RDUnlockScreenMsg(password: password))
-            try? await Task.sleep(for: .seconds(4))
-            if phase == .connected, serverId == id, isHostLocked {
-                unlockFailed = true
-                post("Mac is still locked. Check the saved password.", symbol: "lock", isFailure: true)
+            unlockFailureCheckTask?.cancel()
+            unlockFailureCheckTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, let self,
+                      self.phase == .connected,
+                      self.connectionGeneration == generation,
+                      self.serverId == id,
+                      self.isHostLocked else { return }
+                self.unlockFailed = true
+                self.post("Mac is still locked. Check the saved password.", symbol: "lock", isFailure: true)
             }
         }
     }

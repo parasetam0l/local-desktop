@@ -18,6 +18,7 @@ struct SettingsView: View {
                     keyboardSection
                     clipboardSection
                     connectionSection
+                    unlockSection
                     trustedSection
                     updatesSection
                 }
@@ -145,6 +146,17 @@ struct SettingsView: View {
         PanelSection("Connection", footer: "Auto-connect joins the most recently used Mac as soon as it appears on the network.") {
             PanelToggleRow(title: "Auto-connect to the last Mac", isOn: $app.settings.autoConnect)
             PanelToggleRow(title: "Reconnect automatically after drops", isOn: $app.settings.autoReconnect)
+        }
+    }
+
+    private var unlockSection: some View {
+        PanelSection("Unlock", footer: "Automatically runs \(UnlockPasswordStore.biometryName) when connecting to a locked Mac that has a saved login password. Individual Macs default to this setting and can override it here, in a session's settings, or by pressing and holding a Mac.") {
+            PanelToggleRow(title: "Auto-unlock Mac when connected", isOn: $app.globalAutoUnlockOnConnect)
+            ForEach(app.recents.filter { !$0.serverId.isEmpty }) { recent in
+                PanelMenuRow(title: recent.name, value: app.autoUnlockLabel(for: recent.serverId)) {
+                    AutoUnlockMenuChoices(app: app, serverId: recent.serverId)
+                }
+            }
         }
     }
 

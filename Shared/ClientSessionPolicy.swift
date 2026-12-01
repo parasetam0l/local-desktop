@@ -203,3 +203,49 @@ struct ClientMirrorSizeState: Equatable {
                                shouldApplyInitialSize: shouldApplyInitialSize)
     }
 }
+
+/// Pure rule for resolving global default and per-Mac auto-unlock-on-connect settings.
+enum AutoUnlockPolicy {
+    static func isEnabled(globalDefault: Bool, serverOverride: Bool?) -> Bool {
+        serverOverride ?? globalDefault
+    }
+}
+
+/// Tracks whether a newly authenticated connection still has a pending auto-unlock
+/// opportunity so it fires at most once per connection, waits while the Mac's display is
+/// still waking, and disarms if the Mac is already unlocked.
+struct ClientAutoUnlockState: Equatable {
+    private(set) var pendingForConnection = false
+
+    mutating func resetForNewConnection() {
+        pendingForConnection = true
+    }
+
+    mutating func clear() {
+        pendingForConnection = false
+    }
+
+    mutating func didReceiveHostState(isLocked: Bool,
+                                      isDisplaySleeping: Bool,
+                                      autoUnlockEnabled: Bool,
+                                      macUnlockScreen: Bool,
+                                      hasUnlockPassword: Bool,
+                                      hasBiometrics: Bool,
+                                      unlockFailed: Bool,
+                                      isUnlocking: Bool,
+                                      isAppActive: Bool) -> Bool {
+        guard pendingForConnection else { return false }
+        // `HostStateMsg.reportsLocked` returns false while the display is asleep,
+        // so keep the auto-unlock opportunity armed until an awake state arrives.
+        guard !isDisplaySleeping else { return false }
+        pendingForConnection = false
+        return isLocked
+            && autoUnlockEnabled
+            && macUnlockScreen
+            && hasUnlockPassword
+            && hasBiometrics
+            && !unlockFailed
+            && !isUnlocking
+            && isAppActive
+    }
+}

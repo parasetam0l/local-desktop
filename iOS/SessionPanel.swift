@@ -120,6 +120,11 @@ struct SessionPanel: View {
                 PanelToggleRow(title: "Show keyboard in touchpad mode", isOn: $session.autoKeyboardInTouchpad)
                     .disabled(!session.autoKeyboard)
                     .opacity(session.autoKeyboard ? 1 : 0.45)
+                if session.macUnlockScreen, !session.serverId.isEmpty, UnlockPasswordStore.biometryType != nil {
+                    PanelMenuRow(title: "Auto-unlock on connect", value: app.autoUnlockLabel(for: session.serverId)) {
+                        AutoUnlockMenuChoices(app: app, serverId: session.serverId)
+                    }
+                }
                 PanelButtonRow(title: "Brightness and volume", symbol: "chevron.right") {
                     showHardwareSheet = true
                 }
@@ -404,6 +409,36 @@ struct HandleOpacityRow: View {
                    in: 0.2...1)
                 .frame(maxWidth: 180)
                 .accessibilityValue("\(Int(((app.settings.handleOpacity ?? 0.85) * 100).rounded())) percent")
+        }
+    }
+}
+
+/// Menu choices for choosing whether a specific Mac auto-unlocks on connect or follows the global default.
+struct AutoUnlockMenuChoices: View {
+    @ObservedObject var app: AppModel
+    let serverId: String
+
+    var body: some View {
+        let current = app.autoUnlockOverride(for: serverId)
+        choiceButton("Default (\(app.globalAutoUnlockOnConnect ? "On" : "Off"))", isOn: current == nil) {
+            app.setAutoUnlockOverride(nil, for: serverId)
+        }
+        choiceButton("On", isOn: current == true) {
+            app.setAutoUnlockOverride(true, for: serverId)
+        }
+        choiceButton("Off", isOn: current == false) {
+            app.setAutoUnlockOverride(false, for: serverId)
+        }
+    }
+
+    @ViewBuilder
+    private func choiceButton(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if isOn {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
         }
     }
 }

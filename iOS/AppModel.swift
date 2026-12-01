@@ -52,6 +52,10 @@ struct AppSettings: Codable {
     var handleScale: Double? = nil
     /// Ids of the key bar's favourite keys; nil until the user changes the default set.
     var favouriteKeys: [String]? = nil
+    /// Automatically prompt biometrics to unlock a locked Mac on connect (off unless turned on).
+    var autoUnlockOnConnect: Bool? = nil
+    /// Per-Mac auto-unlock overrides keyed by `serverId`; absent means follow `autoUnlockOnConnect`.
+    var autoUnlockByServerId: [String: Bool]? = nil
 
     /// Pinch doesn't zoom, and a two-finger drag always scrolls the Mac.
     var isZoomLocked: Bool {
@@ -199,6 +203,47 @@ final class AppModel: ObservableObject {
         return pairedServerIds.contains(serverId)
     }
 
+    /// Global default for automatically unlocking a locked Mac upon connecting.
+    var globalAutoUnlockOnConnect: Bool {
+        get { settings.autoUnlockOnConnect ?? false }
+        set {
+            settings.autoUnlockOnConnect = newValue
+            refreshSessionAutoUnlock()
+        }
+    }
+
+    func autoUnlockOverride(for serverId: String) -> Bool? {
+        guard !serverId.isEmpty else { return nil }
+        return settings.autoUnlockByServerId?[serverId]
+    }
+
+    func effectiveAutoUnlock(for serverId: String?) -> Bool {
+        let serverOverride = serverId.flatMap { autoUnlockOverride(for: $0) }
+        return AutoUnlockPolicy.isEnabled(globalDefault: globalAutoUnlockOnConnect,
+                                          serverOverride: serverOverride)
+    }
+
+    func setAutoUnlockOverride(_ value: Bool?, for serverId: String) {
+        guard !serverId.isEmpty else { return }
+        var map = settings.autoUnlockByServerId ?? [:]
+        map[serverId] = value
+        settings.autoUnlockByServerId = map.isEmpty ? nil : map
+        refreshSessionAutoUnlock()
+    }
+
+    func autoUnlockLabel(for serverId: String) -> String {
+        switch autoUnlockOverride(for: serverId) {
+        case true?: return "On"
+        case false?: return "Off"
+        case nil: return globalAutoUnlockOnConnect ? "Default (On)" : "Default (Off)"
+        }
+    }
+
+    private func refreshSessionAutoUnlock() {
+        guard let session, !session.serverId.isEmpty else { return }
+        session.autoUnlockOnConnect = effectiveAutoUnlock(for: session.serverId)
+    }
+
     // MARK: Connecting
 
     func connect(endpoint: NWEndpoint, fallbackName: String? = nil, expectedServerId: String? = nil,
@@ -213,11 +258,13 @@ final class AppModel: ObservableObject {
         newSession.autoKeyboard = settings.autoKeyboard ?? true
         newSession.autoKeyboardInTouchpad = settings.autoKeyboardInTouchpad ?? true
         newSession.sharesClipboard = settings.shareClipboard ?? false
+        newSession.autoUnlockOnConnect = effectiveAutoUnlock(for: expectedServerId)
         session = newSession
 
         newSession.onConnected = { [weak self] connected in
             guard let self, self.session === connected else { return }
             self.recordRecent(connected)
+            connected.autoUnlockOnConnect = self.effectiveAutoUnlock(for: connected.serverId)
             connected.setQuality(self.settings.preset, showRemoteCursor: self.settings.showRemoteCursor,
                                  codec: self.settings.codec)
         }
@@ -287,6 +334,10 @@ final class AppModel: ObservableObject {
     func forgetHost(serverId: String) {
         TrustStore.forgetHost(serverId: serverId)
         pairedServerIds.remove(serverId)
+        if var map = settings.autoUnlockByServerId {
+            map.removeValue(forKey: serverId)
+            settings.autoUnlockByServerId = map.isEmpty ? nil : map
+        }
     }
 
     func forgetAllHosts() {
@@ -294,6 +345,7 @@ final class AppModel: ObservableObject {
         pairedServerIds.removeAll()
         recents = []
         persistRecents()
+        settings.autoUnlockByServerId = nil
     }
 
     // MARK: Auto-connect
