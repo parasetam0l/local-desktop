@@ -108,9 +108,6 @@ struct MenuBarContent: View {
                 if !state.missingSetup.isEmpty {
                     setupCallout
                 }
-                if let version = state.pendingUpdateVersion {
-                    updateBanner(version)
-                }
                 if let error = state.lastError {
                     errorBanner(error)
                 }
@@ -209,19 +206,6 @@ struct MenuBarContent: View {
                 .padding(.top, 2)
         }
         .panelNotice(.orange)
-    }
-
-    private func updateBanner(_ version: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.down.circle.fill")
-                .foregroundStyle(PanelStyle.accent)
-            Text("Version \(version) is available")
-                .font(.subheadline.weight(.medium))
-            Spacer()
-            Button("Update…", action: actions.checkForUpdates)
-                .buttonStyle(PanelButtonStyle(compact: true))
-        }
-        .panelNotice(PanelStyle.accent)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -492,52 +476,41 @@ struct MenuBarContent: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                // The update check's result sits under the version it is about, on the
-                // same inset as the rest of the footer.
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Version \(state.appVersion)")
+                        .font(.caption)
+                        .foregroundStyle(PanelStyle.secondaryText)
                         .lineLimit(1)
                         .textSelection(.enabled)
-                    if let result = state.backgroundCheckResult {
-                        HStack(spacing: 4) {
-                            Image(systemName: state.backgroundCheckFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                .foregroundStyle(state.backgroundCheckFailed ? Color.orange : Color.green)
-                            Text(result)
-                            if state.backgroundCheckFailed && state.canCheckForUpdates {
-                                Button("Try Again", action: actions.checkForUpdates)
-                                    .buttonStyle(.link)
-                            }
-                        }
+                    Spacer()
+                    Menu {
+                        Button(state.updaterAvailable ? "Check for Updates…" : "Check for Updates… (release builds only)",
+                               action: actions.checkForUpdates)
+                            .disabled(!state.canCheckForUpdates)
+                        Toggle("Check for Updates Automatically", isOn: Binding(
+                            get: { state.checksForUpdatesAutomatically },
+                            set: { [actions] in actions.setChecksForUpdatesAutomatically($0) }
+                        ))
+                        .disabled(!state.updaterAvailable)
+                        Divider()
+                        Toggle("Open at Login", isOn: Binding(get: { state.launchAtLogin }, set: { [actions] in actions.setLaunchAtLogin($0) }))
+                        Button("Setup Assistant…", action: actions.openSetup)
+                        Divider()
+                        Button("Quit LocalDesktop…") { confirmQuit() }
+                    } label: {
+                        Image(systemName: "gearshape")
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Updates, settings and Quit")
                 }
-                .font(.caption)
-                .foregroundStyle(PanelStyle.secondaryText)
-                Spacer()
-                Menu {
-                    Button(state.updaterAvailable ? "Check for Updates…" : "Check for Updates… (release builds only)",
-                           action: actions.checkForUpdates)
-                        .disabled(!state.canCheckForUpdates)
-                    Toggle("Check for Updates Automatically", isOn: Binding(
-                        get: { state.checksForUpdatesAutomatically },
-                        set: { [actions] in actions.setChecksForUpdatesAutomatically($0) }
-                    ))
-                    .disabled(!state.updaterAvailable)
-                    Divider()
-                    Toggle("Open at Login", isOn: Binding(get: { state.launchAtLogin }, set: { [actions] in actions.setLaunchAtLogin($0) }))
-                    Button("Setup Assistant…", action: actions.openSetup)
-                    Divider()
-                    Button("Quit LocalDesktop…") { confirmQuit() }
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Updates, settings and Quit")
+                updateStatus
+                    .font(.caption)
+                    .foregroundStyle(PanelStyle.secondaryText)
             }
             .controlSize(.small)
-            .padding(.horizontal, 4)
             if state.launchNeedsApproval {
                 HStack(spacing: 4) {
                     Text("Allow it in Login Items to open at login.")
@@ -546,13 +519,41 @@ struct MenuBarContent: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.orange)
-                .padding(.horizontal, 4)
             }
             if let error = state.launchError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(PanelStyle.danger)
-                    .padding(.horizontal, 4)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder
+    private var updateStatus: some View {
+        if let version = state.pendingUpdateVersion {
+            updateStatusRow("Version \(version) is available", symbol: "arrow.down.circle.fill",
+                            color: PanelStyle.accent, actionTitle: "Update…")
+        } else if let result = state.backgroundCheckResult {
+            if state.backgroundCheckFailed {
+                updateStatusRow(result, symbol: "exclamationmark.triangle.fill", color: .orange,
+                                actionTitle: state.canCheckForUpdates ? "Try Again" : nil)
+            } else {
+                updateStatusRow(result, symbol: "checkmark.circle.fill", color: .green)
+            }
+        }
+    }
+
+    private func updateStatusRow(_ message: String, symbol: String, color: Color, actionTitle: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(message)
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            if let actionTitle {
+                Button(actionTitle, action: actions.checkForUpdates)
+                    .buttonStyle(.link)
+                    .disabled(!state.canCheckForUpdates)
             }
         }
     }
