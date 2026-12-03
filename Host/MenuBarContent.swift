@@ -495,6 +495,7 @@ struct MenuBarContent: View {
                 Text(result)
                     .font(.caption)
                     .foregroundStyle(PanelStyle.secondaryText)
+                    .padding(.horizontal, 4)
             }
             HStack(spacing: 8) {
                 Text("Version \(state.appVersion)")
