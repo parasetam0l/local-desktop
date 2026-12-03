@@ -54,6 +54,7 @@ struct MenuBarView: View {
         state.checksForUpdatesAutomatically = updater.automaticallyChecksForUpdates
         state.pendingUpdateVersion = updater.pendingUpdateVersion
         state.backgroundCheckResult = updater.backgroundCheckResult
+        state.backgroundCheckFailed = updater.backgroundCheckResult == AppUpdater.checkFailedMessage
         return state
     }
 

@@ -60,6 +60,7 @@ struct MenuBarState {
     /// A version found by a scheduled check, waiting for the user.
     var pendingUpdateVersion: String?
     var backgroundCheckResult: String?
+    var backgroundCheckFailed = false
 
     var canStartSharing: Bool { missingSetup.isEmpty }
 }
@@ -491,18 +492,27 @@ struct MenuBarContent: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let result = state.backgroundCheckResult {
-                Text(result)
-                    .font(.caption)
-                    .foregroundStyle(PanelStyle.secondaryText)
-                    .padding(.horizontal, 4)
-            }
-            HStack(spacing: 8) {
-                Text("Version \(state.appVersion)")
-                    .font(.caption)
-                    .foregroundStyle(PanelStyle.secondaryText)
-                    .lineLimit(1)
-                    .textSelection(.enabled)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // The update check's result sits under the version it is about, on the
+                // same inset as the rest of the footer.
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Version \(state.appVersion)")
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                    if let result = state.backgroundCheckResult {
+                        HStack(spacing: 4) {
+                            Image(systemName: state.backgroundCheckFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(state.backgroundCheckFailed ? Color.orange : Color.green)
+                            Text(result)
+                            if state.backgroundCheckFailed && state.canCheckForUpdates {
+                                Button("Try Again", action: actions.checkForUpdates)
+                                    .buttonStyle(.link)
+                            }
+                        }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(PanelStyle.secondaryText)
                 Spacer()
                 Menu {
                     Button(state.updaterAvailable ? "Check for Updates…" : "Check for Updates… (release builds only)",

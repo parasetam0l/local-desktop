@@ -3,7 +3,10 @@ import Combine
 import Sparkle
 
 /// Updates from GitHub Releases with Sparkle. The feed (SUFeedURL) is the
-/// appcast.xml attached to the latest published release; each update is
+/// appcast.xml on the GitHub Pages site, a copy of the newest release's that
+/// is only replaced once a release has one, so a release whose Appcast job
+/// hasn't run yet is simply not offered (copies up to 1.2.39 read it from the
+/// latest release, where it is missing until then); each update is
 /// signed with the EdDSA key whose public half is SUPublicEDKey, and must
 /// carry the same Developer ID signature as the running app. The host checks
 /// once a day and always asks before installing (SUAllowsAutomaticUpdates is
@@ -84,15 +87,18 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate, SPUStand
     // MARK: SPUUpdaterDelegate (called on the main thread)
 
     nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
-        MainActor.assumeIsolated { finishBackgroundCheck("LocalDesktop is up to date") }
+        MainActor.assumeIsolated { finishBackgroundCheck(Self.upToDateMessage) }
     }
 
     nonisolated func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         let upToDate = (error as NSError).code == Int(SUError.noUpdateError.rawValue)
         MainActor.assumeIsolated {
-            finishBackgroundCheck(upToDate ? "LocalDesktop is up to date" : "Couldn't check for updates")
+            finishBackgroundCheck(upToDate ? Self.upToDateMessage : Self.checkFailedMessage)
         }
     }
+
+    static let upToDateMessage = "LocalDesktop is up to date"
+    static let checkFailedMessage = "Couldn't check for updates"
 
     private func finishBackgroundCheck(_ result: String) {
         guard isBackgroundCheckRunning else { return }
