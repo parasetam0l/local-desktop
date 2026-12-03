@@ -23,7 +23,9 @@ permissions:
 
 jobs:
   appcast:
-    runs-on: macos-26
+    # It only signs and writes XML, so it needs no Apple silicon runner: those
+    # queues sometimes drop jobs for lack of capacity (3 Dec 2026).
+    runs-on: macos-15-intel
     timeout-minutes: 20
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
