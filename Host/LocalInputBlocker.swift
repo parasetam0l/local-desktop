@@ -23,6 +23,10 @@ import Foundation
 /// stops sessions from ending or injecting input, and only the Mac's own input can clear
 /// it. So blocking lets input through (and clears HID key mappings) while the main
 /// queue is stuck.
+///
+/// The person at the Mac gets out by shaking the mouse or trackpad left and right:
+/// pointer events still reach the tap (Secure Input hides only keystrokes), and
+/// nothing lying on the keyboard can do it. `onShake` then asks for Touch ID.
 final class LocalInputBlocker: @unchecked Sendable {
     /// `InputInjector` sets this as the user data of every event it posts.
     static let injectedEventTag: Int64 = 0x4C44_6573_6B74 // "LDeskt"
@@ -43,6 +47,14 @@ final class LocalInputBlocker: @unchecked Sendable {
     private var restartedWhileDisabled = false
     private var heartbeat: DispatchSourceTimer?
     private var _onStateChange: (@Sendable () -> Void)?
+    private var _onShake: (@Sendable () -> Void)?
+    /// Only the tap's thread touches it once the tap runs.
+    private var shakeDetector = PointerShakeDetector()
+    /// Called on the tap's thread when the Mac's own pointer is shaken while blocked.
+    var onShake: (@Sendable () -> Void)? {
+        get { lock.withLock { _onShake } }
+        set { lock.withLock { _onShake = newValue } }
+    }
     var onStateChange: (@Sendable () -> Void)? {
         get { lock.withLock { _onStateChange } }
         set { lock.withLock { _onStateChange = newValue } }
@@ -69,6 +81,7 @@ final class LocalInputBlocker: @unchecked Sendable {
         lock.withLock {
             heldPosition = initialPosition
             restartedWhileDisabled = false
+            shakeDetector = PointerShakeDetector()
         }
 
         let started = DispatchSemaphore(value: 0)
@@ -280,9 +293,15 @@ final class LocalInputBlocker: @unchecked Sendable {
         // A key held when blocking started would otherwise stay pressed. A release does
         // nothing on its own.
         if Self.isRelease(type, event) || stalled { return Unmanaged.passUnretained(event) }
-        if isPointerMove, let held {
-            CGWarpMouseCursorPosition(held)
-            CGAssociateMouseAndMouseCursorPosition(1)
+        if isPointerMove {
+            if let held {
+                CGWarpMouseCursorPosition(held)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
+            let dx = event.getDoubleValueField(.mouseEventDeltaX)
+            if shakeDetector.add(dx: dx, at: ProcessInfo.processInfo.systemUptime) {
+                onShake?()
+            }
         }
         return nil
     }
@@ -320,6 +339,36 @@ final class LocalInputBlocker: @unchecked Sendable {
         ]
         return raw.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1)) }
     }()
+}
+
+/// Spots the pointer being shaken left and right: `swingsNeeded` swings of at least
+/// `minSwing` points each, all ending within `window` seconds. Moving the mouse to
+/// work, or a tablet's stylus drifting, doesn't swing back and forth that fast.
+struct PointerShakeDetector {
+    static let swingsNeeded = 4
+    static let minSwing = 60.0
+    static let window: TimeInterval = 1.2
+
+    private var direction = 0
+    private var travel = 0.0
+    private var swingEnds: [TimeInterval] = []
+
+    /// Feeds one horizontal pointer delta; true once a shake is complete.
+    mutating func add(dx: Double, at time: TimeInterval) -> Bool {
+        guard dx != 0 else { return false }
+        let newDirection = dx > 0 ? 1 : -1
+        if newDirection == direction {
+            travel += abs(dx)
+            return false
+        }
+        if direction != 0, travel >= Self.minSwing { swingEnds.append(time) }
+        swingEnds.removeAll { time - $0 > Self.window }
+        direction = newDirection
+        travel = abs(dx)
+        guard swingEnds.count >= Self.swingsNeeded else { return false }
+        self = PointerShakeDetector()
+        return true
+    }
 }
 
 private func tapCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,

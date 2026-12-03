@@ -403,4 +403,58 @@ final class LocalInputBlockerTests: XCTestCase {
         testBlocker.stop()
         XCTAssertEqual(driver.services[100], [])
     }
+
+    // MARK: Shaking the pointer to take the Mac back
+
+    private func swing(_ detector: inout PointerShakeDetector, dx: Double, steps: Int, from time: inout TimeInterval) -> Bool {
+        var shaken = false
+        for _ in 0..<steps {
+            time += 0.01
+            shaken = detector.add(dx: dx, at: time) || shaken
+        }
+        return shaken
+    }
+
+    func testFastLeftRightShakeIsDetected() {
+        var detector = PointerShakeDetector()
+        var time: TimeInterval = 100
+        var results: [Bool] = []
+        for i in 0..<5 {
+            results.append(swing(&detector, dx: i.isMultiple(of: 2) ? 20 : -20, steps: 5, from: &time))
+        }
+        XCTAssertEqual(results, [false, false, false, false, true])
+    }
+
+    func testSmallJitterIsNotAShake() {
+        var detector = PointerShakeDetector()
+        var time: TimeInterval = 100
+        for i in 0..<40 {
+            XCTAssertFalse(swing(&detector, dx: i.isMultiple(of: 2) ? 5 : -5, steps: 3, from: &time))
+        }
+    }
+
+    func testSlowBackAndForthIsNotAShake() {
+        var detector = PointerShakeDetector()
+        var time: TimeInterval = 100
+        for i in 0..<10 {
+            time += 1
+            XCTAssertFalse(swing(&detector, dx: i.isMultiple(of: 2) ? 20 : -20, steps: 5, from: &time))
+        }
+    }
+
+    func testShakingTheMacsOwnPointerCallsOnShakeAndStaysBlocked() throws {
+        let testBlocker = LocalInputBlocker(isSecureInputEnabled: { false })
+        final class Count: @unchecked Sendable { var value = 0 }
+        let count = Count()
+        testBlocker.onShake = { count.value += 1 }
+        for i in 0..<5 {
+            for _ in 0..<5 {
+                let event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                                  mouseCursorPosition: CGPoint(x: 10, y: 10), mouseButton: .left))
+                event.setDoubleValueField(.mouseEventDeltaX, value: i.isMultiple(of: 2) ? 20 : -20)
+                XCTAssertNil(withExtendedLifetime(event) { testBlocker.handle(.mouseMoved, event) })
+            }
+        }
+        XCTAssertEqual(count.value, 1)
+    }
 }

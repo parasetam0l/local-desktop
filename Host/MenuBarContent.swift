@@ -413,6 +413,14 @@ struct MenuBarContent: View {
                     .toggleStyle(.switch)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if state.blocksLocalInput {
+                PanelRow(verticalPadding: 6) {
+                    Text("At the Mac, shake the mouse or trackpad left and right, then use Touch ID, to take it back.")
+                        .font(.caption)
+                        .foregroundStyle(PanelStyle.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if state.blocksLocalInput && !state.inputMonitoringGranted {
                 PanelRow(verticalPadding: 8) {
                     VStack(alignment: .leading, spacing: 6) {

@@ -3,6 +3,7 @@ import Network
 import AppKit
 import CoreGraphics
 import Combine
+import LocalAuthentication
 
 /// Lock-protected coordination state shared between capture callbacks (`ScreenStreamer`),
 /// per-session network queues (`ClientSession`), and `@MainActor` (`HostServer`).
@@ -245,6 +246,9 @@ final class HostServer: ObservableObject {
     let appSwitcher = AppSwitcher()
     private let power = PowerAssertions()
     private let inputBlocker = LocalInputBlocker()
+    /// The Touch ID prompt asking to hand the Mac back, while it is up.
+    private var localTakeoverPrompt: LAContext?
+    private static let localTakeoverPromptTimeout: TimeInterval = 30
     private let lid = LidStateMonitor()
     /// Coalesces the bursts of host-state notifications macOS emits around sleep/wake and
     /// lock/unlock into a single send; remembers what was last sent so it isn't repeated.
@@ -329,6 +333,13 @@ final class HostServer: ObservableObject {
         lid.onChange = { [weak self] in
             MainActor.assumeIsolated {
                 self?.lidStateChanged()
+            }
+        }
+        inputBlocker.onShake = { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.localPointerShaken()
+                }
             }
         }
         inputBlocker.onStateChange = { [weak self] in
@@ -1323,6 +1334,55 @@ final class HostServer: ObservableObject {
         isSecureInputActive = isBlockingLocalInput && inputBlocker.isSecureInputActive
         isKeyboardBlockedInSecureInput = isBlockingLocalInput && inputBlocker.isKeyboardBlockedInSecureInput
         broadcastHostState()
+    }
+
+    /// Someone at the Mac shook its mouse or trackpad while it was blocked: after Touch ID
+    /// the blocking setting turns off, which every client hears about.
+    private func localPointerShaken() {
+        guard isBlockingLocalInput, localTakeoverPrompt == nil else { return }
+        // The lock screen asks for the password itself once the keyboard works.
+        if Self.readIsLocked() {
+            handLocalInputBack(reason: "shaken at the lock screen")
+            return
+        }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            // Without Touch ID (lid closed, none enrolled) nothing else here could confirm
+            // it, and keeping the person locked out is the worse outcome.
+            handLocalInputBack(reason: "shaken, Touch ID unavailable (\(error?.code ?? 0))")
+            return
+        }
+        localTakeoverPrompt = context
+        HostLog.write("local takeover: asking for Touch ID")
+        NSApp.activate(ignoringOtherApps: true)
+        // Cancel needs a click or Escape, which the blocker drops, so the prompt closes itself.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.localTakeoverPromptTimeout) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let prompt = self.localTakeoverPrompt, prompt === context else { return }
+                prompt.invalidate()
+            }
+        }
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                               localizedReason: "use this Mac's keyboard and trackpad again") { [weak self] ok, error in
+            let code = (error as NSError?)?.code ?? 0
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.localTakeoverPrompt = nil
+                    if ok {
+                        self.handLocalInputBack(reason: "Touch ID")
+                    } else {
+                        HostLog.write("local takeover: Touch ID not confirmed (\(code))")
+                    }
+                }
+            }
+        }
+    }
+
+    private func handLocalInputBack(reason: String) {
+        HostLog.write("local takeover: blocking off (\(reason))")
+        setBlocksLocalInput(false)
     }
 
     nonisolated private static func readIsLocked() -> Bool {
