@@ -678,9 +678,11 @@ final class ClientSession: ObservableObject {
         case .bye:
             let msg = RDJSON.decode(ByeMsg.self, from: payload)
             // The host said goodbye on purpose; reconnecting on our own would just loop.
-            let reason = msg?.reason == RDByeReason.hostStopped
-                ? "Sharing was stopped on the Mac."
-                : "The Mac ended the session."
+            let reason = switch msg?.reason {
+            case RDByeReason.hostStopped: "Sharing was stopped on the Mac."
+            case RDByeReason.hostDisconnected: "This device was disconnected on the Mac."
+            default: "The Mac ended the session."
+            }
             fail(reason, allowReconnect: false)
 
         default:

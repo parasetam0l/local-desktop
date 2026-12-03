@@ -549,6 +549,8 @@ enum RDByeReason {
     static let userDisconnect = "user_disconnect"
     /// The host stopped sharing; clients should not reconnect on their own.
     static let hostStopped = "host_stopped"
+    /// Someone at the Mac disconnected the device; it should not reconnect on its own.
+    static let hostDisconnected = "host_disconnected"
 }
 
 struct ByeMsg: Codable {

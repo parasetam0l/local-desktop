@@ -246,6 +246,12 @@ final class HostServer: ObservableObject {
     let appSwitcher = AppSwitcher()
     private let power = PowerAssertions()
     private let inputBlocker = LocalInputBlocker()
+    /// The person at the Mac took it back (shake + Touch ID). Blocking pauses, the setting
+    /// stays on, and blocking returns when a device connects or a connected one is used.
+    @Published private(set) var isLocalTakeover = false
+    private var localTakeoverAt: TimeInterval = 0
+    /// Input a device sent this soon after the takeover was already on its way.
+    private static let localTakeoverGrace: TimeInterval = 2
     /// The Touch ID prompt asking to hand the Mac back, while it is up.
     private var localTakeoverPrompt: LAContext?
     private static let localTakeoverPromptTimeout: TimeInterval = 30
@@ -1028,6 +1034,8 @@ final class HostServer: ObservableObject {
     // MARK: Called by ClientSession
 
     func sessionDidAuthenticate(_ session: ClientSession) {
+        // A takeover at the Mac lasts for the connection it happened in.
+        isLocalTakeover = false
         sessionSettingsReset?.cancel()
         sessionSettingsReset = nil
         HostLog.write("session started lid=\(isLidClosed) headless=\(isHeadlessClosedLid) | \(HostLog.displaySummary())")
@@ -1285,6 +1293,7 @@ final class HostServer: ObservableObject {
     func setBlocksLocalInput(_ on: Bool) {
         guard on != blocksLocalInput else { return }
         blocksLocalInput = on
+        isLocalTakeover = false
         UserDefaults.standard.set(on, forKey: Self.blocksLocalInputKey)
         inputMonitoringGranted = Permissions.isGranted(.inputMonitoring)
         updateLocalInputBlocking()
@@ -1301,9 +1310,13 @@ final class HostServer: ObservableObject {
         }
     }
 
+    private var wantsLocalInputBlocking: Bool {
+        blocksLocalInput && !isLocalTakeover && !activeSessions.isEmpty && isConsoleSessionActive
+    }
+
     /// Blocks the Mac's own input while the setting is on and a device is connected.
     private func updateLocalInputBlocking() {
-        let wanted = blocksLocalInput && !activeSessions.isEmpty && isConsoleSessionActive
+        let wanted = wantsLocalInputBlocking
         if wanted, !inputBlocker.isActive {
             localInputBlockError = inputBlocker.start()
                 ? nil
@@ -1326,7 +1339,7 @@ final class HostServer: ObservableObject {
     }
 
     private func localInputBlockerStateChanged() {
-        let wanted = blocksLocalInput && !activeSessions.isEmpty && isConsoleSessionActive
+        let wanted = wantsLocalInputBlocking
         if wanted && !inputBlocker.isActive {
             localInputBlockError = "macOS didn't allow it. Check that LocalDesktop is on under Privacy & Security → Accessibility."
         }
@@ -1380,9 +1393,33 @@ final class HostServer: ObservableObject {
         }
     }
 
+    /// Pauses blocking for this connection only; the setting stays on.
     private func handLocalInputBack(reason: String) {
-        HostLog.write("local takeover: blocking off (\(reason))")
-        setBlocksLocalInput(false)
+        HostLog.write("local takeover: blocking paused (\(reason))")
+        isLocalTakeover = true
+        localTakeoverAt = ProcessInfo.processInfo.systemUptime
+        updateLocalInputBlocking()
+        broadcastHostState()
+    }
+
+    /// A connected device clicked, scrolled or typed: someone is using it again, so a
+    /// takeover at the Mac ends and blocking comes back.
+    func deviceInputArrived() {
+        guard isLocalTakeover,
+              ProcessInfo.processInfo.systemUptime - localTakeoverAt > Self.localTakeoverGrace else { return }
+        HostLog.write("local takeover: ended, a device is being used")
+        isLocalTakeover = false
+        updateLocalInputBlocking()
+        broadcastHostState()
+    }
+
+    /// Ends every device's session from the Mac; the devices don't reconnect on their own.
+    func disconnectDevices() {
+        let sessions = pendingSessions + activeSessions
+        HostLog.write("disconnecting \(sessions.count) session(s) from the Mac")
+        for session in sessions {
+            session.close(sendingBye: RDByeReason.hostDisconnected)
+        }
     }
 
     nonisolated private static func readIsLocked() -> Bool {

@@ -43,6 +43,7 @@ struct MenuBarState {
     var selectedDisplay: CGDirectDisplayID?
     var blocksLocalInput = false
     var isBlockingLocalInput = false
+    var isLocalTakeover = false
     var isSecureInputActive = false
     var inputMonitoringGranted = false
     var visitedInputMonitoringSettings = false
@@ -74,6 +75,7 @@ struct MenuBarActions {
     var setCodec: Action<RDCodec> = { _ in }
     var setDisplay: Action<CGDirectDisplayID> = { _ in }
     var setBlocksLocalInput: Action<Bool> = { _ in }
+    var disconnectDevices: Command = {}
     var requestInputMonitoring: Command = {}
     var relaunch: Command = {}
     var revoke: Action<String> = { _ in }
@@ -174,6 +176,11 @@ struct MenuBarContent: View {
                 }
             }
             Spacer()
+            if state.isSharing && state.clientName != nil {
+                Button("Disconnect", action: actions.disconnectDevices)
+                    .buttonStyle(PanelButtonStyle(compact: true))
+                    .help("End the connected device's session. It won't reconnect on its own.")
+            }
             Toggle("Sharing", isOn: Binding(get: { state.isSharing }, set: { [actions] in actions.setSharing($0) }))
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -366,6 +373,9 @@ struct MenuBarContent: View {
             return "Trackpad and mouse are blocked, but macOS Secure Input is active so keyboard input isn't blocked. Allow Input Monitoring above to block the keyboard during password fields and Terminal, or leave the password field."
         }
         if state.isBlockingLocalInput { return "Blocked now. Only connected devices can type and click." }
+        if state.isLocalTakeover {
+            return "Paused: you took this Mac back. Blocks again when a device connects or the connected one is used."
+        }
         return "While a device is connected. Input comes back when the last one disconnects."
     }
 
@@ -415,7 +425,7 @@ struct MenuBarContent: View {
             }
             if state.blocksLocalInput {
                 PanelRow(verticalPadding: 6) {
-                    Text("At the Mac, shake the mouse or trackpad left and right, then use Touch ID, to take it back.")
+                    Text("At the Mac, shake the mouse or trackpad left and right, then use Touch ID, to take it back until the device is used again.")
                         .font(.caption)
                         .foregroundStyle(PanelStyle.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

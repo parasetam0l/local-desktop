@@ -39,6 +39,7 @@ struct MenuBarView: View {
         state.selectedDisplay = server.selectedDisplayID
         state.blocksLocalInput = server.blocksLocalInput
         state.isBlockingLocalInput = server.isBlockingLocalInput
+        state.isLocalTakeover = server.isLocalTakeover
         state.isSecureInputActive = server.isSecureInputActive
         state.inputMonitoringGranted = server.inputMonitoringGranted
         state.visitedInputMonitoringSettings = server.visitedInputMonitoringSettings
@@ -64,6 +65,7 @@ struct MenuBarView: View {
             setCodec: { HostServer.shared.setCodec($0) },
             setDisplay: { HostServer.shared.setDisplay($0) },
             setBlocksLocalInput: { HostServer.shared.setBlocksLocalInput($0) },
+            disconnectDevices: { HostServer.shared.disconnectDevices() },
             requestInputMonitoring: { HostServer.shared.requestInputMonitoringPermission() },
             relaunch: { Permissions.relaunch() },
             revoke: { AuthStore.shared.revoke(ids: [$0]) },

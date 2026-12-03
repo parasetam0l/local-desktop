@@ -1260,6 +1260,14 @@ final class ClientSession: @unchecked Sendable {
     }
 
     private func handleInput(_ wire: RDWire, payload: Data) {
+        // Pointer moves don't count: a stylus hovering or a resting finger sends them.
+        if [.mouseDown, .scroll, .keyEvent, .textEvent].contains(wire) {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.server?.deviceInputArrived()
+                }
+            }
+        }
         switch wire {
         case .mouseMoveAbs:
             guard let msg = RDJSON.decode(MouseMoveAbsMsg.self, from: payload) else { return }
