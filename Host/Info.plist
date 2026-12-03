@@ -37,7 +37,7 @@
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/parasetam0l/local-desktop/releases/latest/download/appcast.xml</string>
+	<string>https://parasetam0l.github.io/local-desktop/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>slq8+8n21bznWGgl6Jhi6eUB+ReeGQDfC9Bidhci8uE=</string>
 	<key>SUScheduledCheckInterval</key>

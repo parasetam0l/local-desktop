@@ -46,8 +46,10 @@ Reuse SemiVPN's, or create one at [account.apple.com](https://account.apple.com)
 
 ### 3. Update signing key (Sparkle)
 
-Installed copies of LocalDesktop check `appcast.xml` on the latest
-published release once a day and install an update only if its EdDSA
+Installed copies of LocalDesktop check `appcast.xml` on the GitHub Pages
+site (`https://parasetam0l.github.io/local-desktop/appcast.xml`, copied there
+by the Install page workflow from the newest release that has one; copies up
+to 1.2.39 read it from the latest release instead) once a day and install an update only if its EdDSA
 signature matches the public key built into the app (`SUPublicEDKey` in
 `project.yml`).
 

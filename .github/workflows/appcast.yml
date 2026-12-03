@@ -1,7 +1,9 @@
 # Attaches appcast.xml, the feed LocalDesktop's updater (Sparkle) reads, to a
 # release when it is published. The feed lists that release's DMG with its
-# EdDSA signature and the release notes as published. The app reads it from
-# the latest published release, so drafts are never offered.
+# EdDSA signature and the release notes as published. Drafts are never
+# offered. The Install page workflow, which runs after this one, copies it to
+# GitHub Pages, where the app reads it (copies up to 1.2.39 read it from the
+# latest release).
 #
 # One-time setup (signing key): docs/RELEASING.md.
 name: Appcast

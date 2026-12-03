@@ -61,7 +61,7 @@ targets:
         # Updates (Sparkle): the feed is attached to the latest published GitHub
         # release, and updates must be signed with the key whose public half is
         # SUPublicEDKey. See docs/RELEASING.md.
-        SUFeedURL: https://github.com/parasetam0l/local-desktop/releases/latest/download/appcast.xml
+        SUFeedURL: https://parasetam0l.github.io/local-desktop/appcast.xml
         SUPublicEDKey: slq8+8n21bznWGgl6Jhi6eUB+ReeGQDfC9Bidhci8uE=
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400

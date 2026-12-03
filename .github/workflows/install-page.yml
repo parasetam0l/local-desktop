@@ -3,6 +3,10 @@
 # from (Safari can't install from a GitHub release link) and the page with the
 # Install button. Installed copies check the same manifest for updates.
 #
+# It also publishes appcast.xml, the Mac app's update feed, copied from the
+# newest published release that has one. A release whose Appcast job hasn't
+# run yet is then just not offered, instead of the feed going missing.
+#
 # It runs after the Appcast workflow, so it never sees drafts. That run is on
 # the default branch, which the github-pages environment deploys from (a
 # release event's tag isn't).
@@ -50,6 +54,17 @@ jobs:
             || { echo "::error::The latest release, $tag, has no LocalDesktop-*.ipa."; exit 1; }
           python3 Scripts/install-page.py "$RUNNER_TEMP"/LocalDesktop-*.ipa "$tag" "$url" "$BASE_URL" "$RUNNER_TEMP/site"
           echo "Install page for $tag: $BASE_URL/" >> "$GITHUB_STEP_SUMMARY"
+          appcast_tag=""
+          for t in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 20 --json tagName --jq '.[].tagName'); do
+            if gh release download "$t" --repo "$GITHUB_REPOSITORY" --pattern appcast.xml --dir "$RUNNER_TEMP/appcast" 2>/dev/null; then
+              appcast_tag="$t"
+              break
+            fi
+          done
+          [[ -n "$appcast_tag" ]] || { echo "::error::No published release has an appcast.xml."; exit 1; }
+          python3 -c "import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])" "$RUNNER_TEMP/appcast/appcast.xml"
+          cp "$RUNNER_TEMP/appcast/appcast.xml" "$RUNNER_TEMP/site/appcast.xml"
+          echo "Mac update feed from $appcast_tag: $BASE_URL/appcast.xml" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-pages-artifact@v5
         with:
