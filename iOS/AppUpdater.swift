@@ -6,7 +6,7 @@ import UIKit
 
 /// Offers newer releases of this app. Releases are Ad Hoc builds installed over the
 /// air from the install page on GitHub Pages; its `manifest.plist` (the file iOS
-/// installs from) names the latest published version. See docs/RELEASING.md.
+/// installs from) names the latest published version.
 @MainActor
 final class AppUpdater: ObservableObject {
     /// The latest version, when the last check found one newer than this app.

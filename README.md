@@ -46,10 +46,11 @@ Host/                 macOS host app: server, capture & encoding, input injectio
 iOS/                  iOS client app: connection, decoding, discovery UI, zoom canvas, touchpad, keyboard, PIN pad
 Tests/                Unit tests for the protocol, crypto, and PIN lockout (macOS test bundle)
 Scripts/, Packaging/  Release helpers: notarization, DMG, Sparkle signing
-.github/workflows/    Release and Appcast workflows (see docs/RELEASING.md)
+.github/workflows/    Release and Appcast workflows
 project.yml           XcodeGen spec → generates LocalDesktop.xcodeproj
 build.sh              Build / install / test script
 Protocol.md           Wire protocol reference
+RELEASING.md          Release setup and steps
 ```
 
 ## How to Build
@@ -145,8 +146,8 @@ Releases are built by GitHub Actions when started by hand (the **Release** workf
 apps with the same version: the Mac app signed and notarized as a DMG, and the iPhone and iPad app as an
 Ad Hoc build, which installs only on devices registered with the developer account (there's no App Store
 version). Install it on the device from **https://parasetam0l.github.io/local-desktop/** in Safari.
-Both apps offer new releases by themselves. How to set it up and make a release:
-[docs/RELEASING.md](docs/RELEASING.md).
+Both apps offer new releases by themselves. Setup and release steps:
+[RELEASING.md](RELEASING.md).
 
 ## Regenerating the project after edits
 

@@ -31,7 +31,7 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: ""
         ENABLE_HARDENED_RUNTIME: YES
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks $(inherited)"
-        # The Release workflow overrides both (see docs/RELEASING.md).
+        # The Release workflow overrides both.
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
       configs:
@@ -60,7 +60,7 @@ targets:
         NSBonjourServices: ["_rd-desktop._tcp"]
         # Updates (Sparkle): the feed is attached to the latest published GitHub
         # release, and updates must be signed with the key whose public half is
-        # SUPublicEDKey. See docs/RELEASING.md.
+        # SUPublicEDKey.
         SUFeedURL: https://parasetam0l.github.io/local-desktop/appcast.xml
         SUPublicEDKey: slq8+8n21bznWGgl6Jhi6eUB+ReeGQDfC9Bidhci8uE=
         SUEnableAutomaticChecks: true
@@ -74,7 +74,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: localdesktop.client
         # Signed automatically; the Release workflow exports it for registered devices
-        # (Ad Hoc) and overrides both versions to match the Mac app's (see docs/RELEASING.md).
+        # (Ad Hoc) and overrides both versions to match the Mac app's.
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -100,7 +100,7 @@ targets:
         NSFaceIDUsageDescription: "LocalDesktop uses Face ID to unlock your Mac with the password you saved."
         NSBonjourServices: ["_rd-desktop._tcp"]
         # Updates: the install page (GitHub Pages) serves the latest published
-        # release's Ad Hoc build with this manifest. See docs/RELEASING.md.
+        # release's Ad Hoc build with this manifest.
         LDUpdateManifestURL: https://parasetam0l.github.io/local-desktop/manifest.plist
         LDReleasesURL: https://github.com/parasetam0l/local-desktop/releases
   LocalDesktopTests:

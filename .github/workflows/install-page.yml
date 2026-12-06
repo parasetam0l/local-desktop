@@ -11,7 +11,7 @@
 # the default branch, which the github-pages environment deploys from (a
 # release event's tag isn't).
 #
-# One-time setup (GitHub Pages): docs/RELEASING.md.
+# Pages setup and the steps of a release: RELEASING.md.
 name: Install page
 
 on:

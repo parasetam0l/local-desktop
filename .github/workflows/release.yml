@@ -4,7 +4,7 @@
 # Ad Hoc IPA for the devices registered with the team. It runs only when
 # started by hand: Actions → Release → Run workflow.
 #
-# One-time setup (certificate, keys, secrets): docs/RELEASING.md.
+# Setup (certificate, secrets) and the steps: RELEASING.md.
 name: Release
 
 on:
@@ -57,7 +57,7 @@ jobs:
             [[ -n "${!name}" ]] || missing+=("$name")
           done
           if (( ${#missing[@]} )); then
-            echo "::error::Missing repository secrets: ${missing[*]} (see docs/RELEASING.md)."
+            echo "::error::Missing repository secrets: ${missing[*]} (see RELEASING.md)."
             exit 1
           fi
 
@@ -201,7 +201,7 @@ jobs:
           # it stops opening then.
           days_left=$(( ($(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$expires" +%s) - $(date +%s)) / 86400 ))
           if (( days_left < 60 )); then
-            echo "::warning::The Ad Hoc profile expires in $days_left days ($expires). Delete it in the developer account and release again for a new one (docs/RELEASING.md)."
+            echo "::warning::The Ad Hoc profile expires in $days_left days ($expires). Delete it in the developer account and release again for a new one (see RELEASING.md)."
           fi
 
       - name: Notarize the app

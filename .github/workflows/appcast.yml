@@ -5,7 +5,7 @@
 # GitHub Pages, where the app reads it (copies up to 1.2.39 read it from the
 # latest release).
 #
-# One-time setup (signing key): docs/RELEASING.md.
+# The signing key and how a release is made: RELEASING.md.
 name: Appcast
 
 on:
@@ -38,7 +38,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           if [[ -z "$SPARKLE_PRIVATE_KEY" ]]; then
-            echo "::error::Missing repository secret SPARKLE_PRIVATE_KEY (see docs/RELEASING.md)."
+            echo "::error::Missing repository secret SPARKLE_PRIVATE_KEY (see RELEASING.md)."
             exit 1
           fi
 
