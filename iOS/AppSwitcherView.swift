@@ -15,40 +15,10 @@ struct AppSwitcherView: View {
     }
 
     var body: some View {
+        let shortcuts = MacShortcut.all(for: session)
         VStack(spacing: 0) {
             header
-
-            HStack(spacing: 8) {
-                Button {
-                    session.triggerSystemAction(.showDesktop)
-                    isPresented = false
-                } label: {
-                    Label("Desktop", systemImage: "macwindow.on.rectangle")
-                }
-                .buttonStyle(SessionButtonStyle(compact: true))
-
-                Button {
-                    session.triggerSystemAction(.missionControl)
-                    isPresented = false
-                } label: {
-                    Label("Mission Control", systemImage: "square.grid.2x2")
-                }
-                .buttonStyle(SessionButtonStyle(compact: true))
-
-                Button {
-                    session.keyTap(.space, modifiers: .command)
-                    isPresented = false
-                } label: {
-                    Label("Spotlight", systemImage: "magnifyingglass")
-                }
-                .buttonStyle(SessionButtonStyle(compact: true))
-
-                Spacer(minLength: 0)
-            }
-            // One line each, so the buttons share a height.
-            .lineLimit(1)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            shortcutGrid(shortcuts)
 
             if session.runningApps.isEmpty {
                 VStack(spacing: 12) {
@@ -57,27 +27,19 @@ struct AppSwitcherView: View {
                         .font(.footnote)
                         .foregroundStyle(SessionStyle.secondaryText)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 48)
             } else {
                 searchField
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
 
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(filteredApps) { app in
-                            appRow(app)
-                            if app.id != filteredApps.last?.id {
-                                Rectangle()
-                                    .fill(SessionStyle.hairline)
-                                    .frame(height: 0.5)
-                                    .padding(.leading, 60)
-                            }
-                        }
-                    }
-                    .background(SessionStyle.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 20)
+                // Every app where they fit the height the sheet has, and a scrolling
+                // list where they don't, so the sheet is only as tall as they are.
+                ViewThatFits(in: .vertical) {
+                    appList
+                    ScrollView { appList }
+                        .frame(maxHeight: .infinity)
                 }
             }
         }
@@ -112,6 +74,51 @@ struct AppSwitcherView: View {
         .padding(.horizontal, 18)
         .padding(.top, 20)
         .padding(.bottom, 14)
+    }
+
+    private func shortcutGrid(_ shortcuts: [MacShortcut]) -> some View {
+        // Two rows: four labels don't fit side by side, on a phone or in the iPad's
+        // popover.
+        VStack(spacing: 8) {
+            ForEach(Array(stride(from: 0, to: shortcuts.count, by: 2)), id: \.self) { start in
+                HStack(spacing: 8) {
+                    shortcutButtons(shortcuts[start..<min(start + 2, shortcuts.count)])
+                }
+            }
+        }
+        // One line each, so the buttons share a height.
+        .lineLimit(1)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    private var appList: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(filteredApps) { app in
+                appRow(app)
+                if app.id != filteredApps.last?.id {
+                    Rectangle()
+                        .fill(SessionStyle.hairline)
+                        .frame(height: 0.5)
+                        .padding(.leading, 60)
+                }
+            }
+        }
+        .background(SessionStyle.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 20)
+    }
+
+    private func shortcutButtons(_ shortcuts: ArraySlice<MacShortcut>) -> some View {
+        ForEach(shortcuts) { shortcut in
+            Button {
+                shortcut.action()
+                isPresented = false
+            } label: {
+                Label(shortcut.title, systemImage: shortcut.symbol)
+            }
+            .buttonStyle(SessionButtonStyle(compact: true, fullWidth: true))
+        }
     }
 
     private var searchField: some View {
@@ -186,5 +193,33 @@ struct AppSwitcherView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A Mac-wide command offered above the app list: its button, and what it does to
+/// the Mac.
+private struct MacShortcut: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    /// The actions drive a `ClientSession`, which lives on the main actor.
+    let action: @MainActor () -> Void
+
+    static func all(for session: ClientSession) -> [MacShortcut] {
+        [
+            MacShortcut(id: "desktop", title: "Desktop", symbol: "macwindow.on.rectangle") {
+                session.triggerSystemAction(.showDesktop)
+            },
+            MacShortcut(id: "mission-control", title: "Mission Control", symbol: "square.grid.2x2") {
+                session.triggerSystemAction(.missionControl)
+            },
+            MacShortcut(id: "spotlight", title: "Spotlight", symbol: "magnifyingglass") {
+                session.keyTap(.space, modifiers: .command)
+            },
+            // The Mac's screenshot toolbar, on the same keys as the key bar.
+            MacShortcut(id: "screenshot", title: "Screenshot", symbol: "camera.viewfinder") {
+                session.keyTap(.key5, modifiers: [.command, .shift])
+            },
+        ]
     }
 }

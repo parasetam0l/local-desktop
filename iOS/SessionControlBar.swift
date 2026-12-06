@@ -177,7 +177,8 @@ struct SessionControlBar: View {
                 barButton("square.stack.3d.up", "Mac apps") {
                     showApps = true
                 }
-                .adaptiveSheet(isPresented: $showApps, padSize: CGSize(width: 440, height: 560)) {
+                .adaptiveSheet(isPresented: $showApps, padSize: CGSize(width: 440, height: 560),
+                               padMinHeight: 320) {
                     AppSwitcherView(session: session, isPresented: $showApps)
                 }
                 if session.macWindowActions {
