@@ -131,6 +131,7 @@ targets:
       - Host/LocalInputBlocker.swift
       - Host/CongestionEstimator.swift
       - Host/DatagramPacer.swift
+      - Host/SizedMirror.swift
       - iOS/ClientConnection.swift
       - iOS/ClientLog.swift
       - iOS/AppUpdater.swift

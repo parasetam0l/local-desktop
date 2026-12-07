@@ -14,13 +14,27 @@ import CoreGraphics
 final class SizedMirror {
     /// Limits for either side of a requested size, in points (a portrait desktop is
     /// taller than wide, so both sides share them).
-    static let sideRange = RDMirrorSize.shortestSide...RDMirrorSize.longestSide
+    nonisolated static let sideRange = RDMirrorSize.shortestSide...RDMirrorSize.longestSide
     /// macOS decides once, when a display first appears, whether it is Retina, and takes
     /// one narrower than about 960 points (so every portrait one) for a plain display of
     /// twice the size. A display that started Retina stays Retina when it is resized, so
     /// a narrow one starts at `startSize` and is resized right after.
     private static let retinaStartWidth = 1024
-    private static let startSize = RDMirrorSize(width: 1024, height: 768)
+    nonisolated private static let startSize = RDMirrorSize(width: 1024, height: 768)
+    /// Fixed physical dimensions (about 264 ppi at 2x for `startSize`). Keeping this
+    /// constant avoids registering extra display profiles for different client sizes.
+    nonisolated static let physicalSizeInMillimeters = NSSize(
+        width: Double(startSize.width) * 25.4 / 132,
+        height: Double(startSize.height) * 25.4 / 132
+    )
+    /// Dedicated serial queue for `CGVirtualDisplay` callbacks and blocking WindowServer
+    /// RPCs so the main thread stays free to answer synchronous display-reconfigure
+    /// notifications (`kCGSDisplayDidReconfigure2`) without stalling WindowServer.
+    nonisolated static let virtualDisplayQueue = DispatchQueue(label: "localdesktop.virtual-display")
+
+    private struct UncheckedDisplay: @unchecked Sendable {
+        let object: NSObject
+    }
 
     private(set) var size: RDMirrorSize?
     private(set) var displayID: CGDirectDisplayID?
@@ -48,7 +62,7 @@ final class SizedMirror {
     func start(size requested: RDMirrorSize) async -> CGDirectDisplayID? {
         let size = Self.clamped(requested)
         if let display = virtualDisplay, let id = displayID, CGDisplayIsOnline(id) != 0 {
-            guard Self.apply(size, to: display),
+            guard await Self.apply(size, to: display),
                   await Self.waitUntil({ Self.hasSize(size, id) }) else { return nil }
             self.size = size
             mirrorReturnedDisplays()
@@ -64,12 +78,15 @@ final class SizedMirror {
         for attempt in 0..<6 where mirrored == nil {
             guard let target = Self.displayToMirror(excluding: id) else { break }
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(80)) }
-            if Self.mirror(target, to: id) { mirrored = target }
+            if await Self.mirrorAsync(target, to: id) { mirrored = target }
         }
         // With the lid shut there is no panel to mirror: the virtual display is the whole
         // desktop by itself. With the panel in use, an unmirrored display would only be a
         // second, empty desktop.
-        if mirrored == nil, Self.builtinDisplay().map(Self.isUsable) == true { return nil }
+        if mirrored == nil, Self.builtinDisplay().map(Self.isUsable) == true {
+            Self.releaseDisplay(display)
+            return nil
+        }
 
         virtualDisplay = display
         displayID = id
@@ -96,7 +113,10 @@ final class SizedMirror {
             }
         }
         mirroredDisplay = nil
-        virtualDisplay = nil
+        if let oldDisplay = virtualDisplay {
+            virtualDisplay = nil
+            Self.releaseDisplay(oldDisplay)
+        }
         displayID = nil
         size = nil
     }
@@ -114,7 +134,7 @@ final class SizedMirror {
         CGDisplayIsOnline(display) != 0 && CGDisplayIsActive(display) != 0
     }
 
-    private static func mirror(_ display: CGDirectDisplayID, to master: CGDirectDisplayID) -> Bool {
+    nonisolated private static func mirror(_ display: CGDirectDisplayID, to master: CGDirectDisplayID) -> Bool {
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { return false }
         guard CGConfigureDisplayMirrorOfDisplay(config, display, master) == .success else {
@@ -122,6 +142,22 @@ final class SizedMirror {
             return false
         }
         return CGCompleteDisplayConfiguration(config, .forAppOnly) == .success
+    }
+
+    private static func mirrorAsync(_ display: CGDirectDisplayID, to master: CGDirectDisplayID) async -> Bool {
+        await withCheckedContinuation { continuation in
+            virtualDisplayQueue.async {
+                continuation.resume(returning: mirror(display, to: master))
+            }
+        }
+    }
+
+    /// Releases a `CGVirtualDisplay` on `virtualDisplayQueue` so teardown doesn't block
+    /// the main thread from answering synchronous WindowServer notifications and always
+    /// precedes any subsequent display creation queued on the same serial queue.
+    private static func releaseDisplay(_ display: NSObject) {
+        let box = UncheckedDisplay(object: display)
+        virtualDisplayQueue.async { _ = box.object }
     }
 
     /// The Mac's own panel, if it has one that is connected.
@@ -135,10 +171,26 @@ final class SizedMirror {
 
     // MARK: - Private API
 
-    nonisolated(unsafe) private static var serial = 0
+    /// Alternates between two fixed serial numbers so a new virtual display never collides
+    /// with one still being torn down, while capping macOS at two persistent display UUIDs
+    /// and ColorSync `.icc` profiles instead of minting a new one on every session.
+    nonisolated static func nextSerial(after previous: UInt32) -> UInt32 {
+        previous == 1 ? 2 : 1
+    }
 
-    /// Gives the display one HiDPI mode of `size`, which it then switches to.
-    private static func apply(_ size: RDMirrorSize, to display: NSObject) -> Bool {
+    private static var lastSerial: UInt32 = 0
+
+    /// Gives the display one HiDPI mode of `size`, which it then switches to, off the main thread.
+    private static func apply(_ size: RDMirrorSize, to display: NSObject) async -> Bool {
+        let box = UncheckedDisplay(object: display)
+        return await withCheckedContinuation { continuation in
+            virtualDisplayQueue.async {
+                continuation.resume(returning: applySync(size, to: box.object))
+            }
+        }
+    }
+
+    nonisolated private static func applySync(_ size: RDMirrorSize, to display: NSObject) -> Bool {
         guard let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
               let modeClass: AnyClass = NSClassFromString("CGVirtualDisplayMode") else { return false }
         let allocSel = NSSelectorFromString("alloc")
@@ -165,14 +217,26 @@ final class SizedMirror {
     /// display is gone again by then).
     static func makeRetinaDisplay(size: RDMirrorSize) async -> (NSObject, CGDirectDisplayID)? {
         let first = size.width >= retinaStartWidth ? size : startSize
-        guard let (display, id) = makeDisplay(size: first) else { return nil }
+        let serialNum = nextSerial(after: lastSerial)
+        lastSerial = serialNum
+        guard let (display, id) = await makeDisplay(size: first, serialNum: serialNum) else { return nil }
         // The display takes a moment to come online; configuring it before then fails.
-        guard await waitUntil({ CGDisplayIsOnline(id) != 0 }) else { return nil }
+        guard await waitUntil({ CGDisplayIsOnline(id) != 0 }) else {
+            releaseDisplay(display)
+            return nil
+        }
         if first != size {
-            guard await waitUntil({ hasSize(first, id) }), apply(size, to: display) else { return nil }
+            guard await waitUntil({ hasSize(first, id) }),
+                  await apply(size, to: display) else {
+                releaseDisplay(display)
+                return nil
+            }
         }
         // Twice the size here means macOS took it for a plain display after all.
-        guard await waitUntil({ hasSize(size, id) }) else { return nil }
+        guard await waitUntil({ hasSize(size, id) }) else {
+            releaseDisplay(display)
+            return nil
+        }
         return (display, id)
     }
 
@@ -190,7 +254,16 @@ final class SizedMirror {
         return true
     }
 
-    private static func makeDisplay(size: RDMirrorSize) -> (NSObject, CGDirectDisplayID)? {
+    private static func makeDisplay(size: RDMirrorSize, serialNum: UInt32) async -> (NSObject, CGDirectDisplayID)? {
+        let result: (UncheckedDisplay, CGDirectDisplayID)? = await withCheckedContinuation { continuation in
+            virtualDisplayQueue.async {
+                continuation.resume(returning: makeDisplaySync(size: size, serialNum: serialNum))
+            }
+        }
+        return result.map { ($0.0.object, $0.1) }
+    }
+
+    nonisolated private static func makeDisplaySync(size: RDMirrorSize, serialNum: UInt32) -> (UncheckedDisplay, CGDirectDisplayID)? {
         guard let descriptorClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
               let displayClass: AnyClass = NSClassFromString("CGVirtualDisplay") else { return nil }
         let allocSel = NSSelectorFromString("alloc")
@@ -202,22 +275,17 @@ final class SizedMirror {
         // HiDPI: twice the points in each direction. Room for the largest size, so a later change only needs new settings.
         descriptor.setValue(sideRange.upperBound * 2, forKey: "maxPixelsWide")
         descriptor.setValue(sideRange.upperBound * 2, forKey: "maxPixelsHigh")
-        // About 264 points per inch at 2x, like an iPad; only the proportions matter.
-        descriptor.setValue(NSValue(size: NSSize(width: Double(size.width) * 25.4 / 132,
-                                                 height: Double(size.height) * 25.4 / 132)),
-                            forKey: "sizeInMillimeters")
+        descriptor.setValue(NSValue(size: physicalSizeInMillimeters), forKey: "sizeInMillimeters")
         descriptor.setValue(0x4C44, forKey: "vendorID")
         descriptor.setValue(0x0001, forKey: "productID")
-        // A new serial each time: one that is still being removed must not be taken for it.
-        serial += 1
-        descriptor.setValue(serial, forKey: "serialNum")
-        descriptor.setValue(DispatchQueue.main, forKey: "queue")
+        descriptor.setValue(serialNum, forKey: "serialNum")
+        descriptor.setValue(virtualDisplayQueue, forKey: "queue")
 
         // `alloc` hands over a reference that `init…` consumes, hence unretained then retained.
         guard let displayAlloc = (displayClass as AnyObject).perform(allocSel)?.takeUnretainedValue(),
               let display = displayAlloc.perform(displayInitSel, with: descriptor)?.takeRetainedValue() as? NSObject,
-              apply(size, to: display),
+              applySync(size, to: display),
               let id = display.value(forKey: "displayID") as? UInt32, id != 0 else { return nil }
-        return (display, id)
+        return (UncheckedDisplay(object: display), id)
     }
 }
